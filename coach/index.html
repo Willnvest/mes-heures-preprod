@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MONEY COACH · Mes heures</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'; connect-src 'self' https://mrkplkaornwpowbfyhhy.supabase.co wss://mrkplkaornwpowbfyhhy.supabase.co; img-src 'self' data: blob:; script-src 'self'">
+<meta name="theme-color" content="#0d1320">
+<link rel="icon" href="../icon-192.png">
+<link rel="stylesheet" href="coach.css">
+</head>
+<body>
+<header class="haut">
+  <a class="retour" href="../" aria-label="Revenir à Mes heures">‹ Mes heures</a>
+  <h1>MONEY COACH <span class="beta">bêta privée</span></h1>
+</header>
+<nav class="onglets" id="onglets" hidden>
+  <button data-onglet="argent" aria-current="page">Mon argent</button>
+  <button data-onglet="coach">Money coach</button>
+  <button data-onglet="economies">Mes économies</button>
+</nav>
+<main id="main"><p class="attente">Chargement…</p></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="../vendor/supabase.js"></script>
+<script src="moteur.js"></script>
+<script src="dialogue.js"></script>
+<script src="donnees.js"></script>
+<script src="coach.js"></script>
+</body>
+</html>

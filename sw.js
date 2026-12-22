@@ -9,8 +9,8 @@ self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); })
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
-  // Le centre d'administration et les échanges avec le serveur (comptes, données, configuration) ne passent jamais par le cache.
-  if (url.pathname.includes('/admin/') || url.hostname.endsWith('.supabase.co')) return;
+  // Le centre d'administration, MONEY COACH (bêta privée) et les échanges avec le serveur (comptes, données, configuration) ne passent jamais par le cache.
+  if (url.pathname.includes('/admin/') || url.pathname.includes('/coach/') || url.hostname.endsWith('.supabase.co')) return;
   e.respondWith(fetch(e.request, { cache: 'no-store' }).then((res) => {
     if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
     return res;

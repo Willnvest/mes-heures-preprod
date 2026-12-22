@@ -37,6 +37,8 @@ PAGES = {
     'index.html': BASE + CONNECT + "img-src 'self' data: blob:; worker-src 'self'; script-src 'self' {h}",
     'admin/index.html': BASE + CONNECT + "img-src 'self' data: blob:; script-src 'self' {h}",
     'partage/index.html': BASE + "img-src 'self'; script-src {h}",
+    # MONEY COACH (bêta privée) : aucun script intégré, uniquement des fichiers du site.
+    'coach/index.html': BASE + CONNECT + "img-src 'self' data: blob:; script-src 'self' {h}",
 }
 # Seules ressources externes acceptées dans les pages (liens cliquables et adresses du serveur).
 EXTERNES_AUTORISES = re.compile(r'https://(' + re.escape(SUPABASE) + r'|supabase\.com/dashboard|willnvest\.github\.io|mesheures\.willnvest\.fr)')
@@ -76,6 +78,14 @@ def verifier():
         for texte in {html, (ROOT / name).read_text(encoding='utf-8')}:
             for m in CHARGEMENT_EXTERNE.finditer(texte):
                 erreurs.append(f'{name} charge une ressource externe : {m.group(0)[:80]}')
+    for f in sorted((ROOT / 'coach').glob('*.js')):
+        texte = f.read_text(encoding='utf-8')
+        for m in CHARGEMENT_EXTERNE.finditer(texte):
+            erreurs.append(f'coach/{f.name} charge une ressource externe : {m.group(0)[:80]}')
+        for u in re.findall(r"fetch\(\s*['\"](https?://[^'\"]+)", texte):
+            erreurs.append(f'coach/{f.name} appelle une adresse externe : {u}')
+    if re.search(r'<script>', (ROOT / 'coach' / 'index.html').read_text(encoding='utf-8')):
+        erreurs.append('coach/index.html contient un script intégré (interdit : tout script doit être un fichier)')
     for f in [ROOT / 'sw.js']:
         for u in re.findall(r"'(https?://[^']+)'", f.read_text(encoding='utf-8')):
             erreurs.append(f'sw.js met en cache une ressource externe : {u}')
