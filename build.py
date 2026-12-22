@@ -29,6 +29,19 @@ VENDOR = {
     'jspdf.plugin.autotable.min.js': ('jspdf-autotable 5.0.9 (npm)', '83dd8e5ae29436bd3d3ef4f4a915125b3951264994c25de0359d3fbd105abe15'),
     'manrope-latin.woff2': ('Manrope, police variable, jeu latin (Google Fonts, SIL OFL 1.1)', '8c2def024c1bf31aacf3624ae3c4d701269b4ec3dc765c04830839f0d36b2d9e'),
 }
+# Bibliothèques de MONEY COACH (coach/lib/), chargées seulement à la lecture d'un relevé PDF ou d'une photo.
+# pdf.js 6.5.438 (Mozilla, Apache 2.0, npm pdfjs-dist, build « legacy ») ; Tesseract.js 7.0.0 et son cœur 7.0.0
+# (Apache 2.0, npm) ; modèle français « 4.0.0_best_int » (npm @tesseract.js-data/fra 1.0.0). Aucun appel externe.
+COACH_LIB = {
+    'lang/fra.traineddata.gz': 'd611139672b3752c7097e671e4a1d9209dfd37f2aeb081ef6487fba3351e9255',
+    'pdf.min.js': '522ad2c83bc8a0010e7f0cc60d0892b77c8d2bf2c9702dc12288311d94270f42',
+    'pdf.worker.min.js': 'b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31',
+    'tesseract-core/tesseract-core-lstm.wasm.js': 'eef5f8b2f8e20e150680b20adaec4a60babafee3adbe8a94583c81fee46e8680',
+    'tesseract-core/tesseract-core-relaxedsimd-lstm.wasm.js': '861a536cf9ef8e63cb644d57bab39c388f37f7d6b6f60024b741c5f6b39a59b3',
+    'tesseract-core/tesseract-core-simd-lstm.wasm.js': 'c58b46a4c796c0b8afccf77591d5b875b6896b45d402bbce8caa6f5362447b38',
+    'tesseract-worker.min.js': '576b7df7e3393e137e51849357c9adb53fe7ac1bb69bfa06cf3d61520f182c6d',
+    'tesseract.min.js': '000c27d9cd0def655f77b36c72a389c0ab13793aa31cb4d7aab56d09c0afbc7e',
+}
 
 BASE = ("default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; "
         "style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'; ")
@@ -38,7 +51,7 @@ PAGES = {
     'admin/index.html': BASE + CONNECT + "img-src 'self' data: blob:; script-src 'self' {h}",
     'partage/index.html': BASE + "img-src 'self'; script-src {h}",
     # MONEY COACH (bêta privée) : aucun script intégré, uniquement des fichiers du site.
-    'coach/index.html': BASE + CONNECT + "img-src 'self' data: blob:; script-src 'self' {h}",
+    'coach/index.html': BASE + CONNECT + "img-src 'self' data: blob:; worker-src 'self'; script-src 'self' {h}",
 }
 # Seules ressources externes acceptées dans les pages (liens cliquables et adresses du serveur).
 EXTERNES_AUTORISES = re.compile(r'https://(' + re.escape(SUPABASE) + r'|supabase\.com/dashboard|willnvest\.github\.io|mesheures\.willnvest\.fr)')
@@ -97,11 +110,23 @@ def verifier():
         h = hashlib.sha256(p.read_bytes()).hexdigest()
         if h != attendu:
             erreurs.append(f'vendor/{nom} : empreinte {h} différente de celle attendue ({origine})')
+    lib = ROOT / 'coach' / 'lib'
+    for nom, attendu in COACH_LIB.items():
+        p = lib / nom
+        if not p.exists():
+            erreurs.append(f'coach/lib/{nom} absent')
+        elif hashlib.sha256(p.read_bytes()).hexdigest() != attendu:
+            erreurs.append(f'coach/lib/{nom} : empreinte différente de celle attendue')
+    if lib.exists():
+        for p in lib.rglob('*'):
+            r = p.relative_to(lib).as_posix()
+            if p.is_file() and r not in COACH_LIB and not p.name.startswith('LICENCE'):
+                erreurs.append(f'coach/lib/{r} : fichier non déclaré')
     for e in erreurs:
         print('ÉCHEC :', e)
     if erreurs:
         sys.exit(1)
-    print(f'OK : {len(PAGES)} pages à jour avec leur CSP, {len(VENDOR)} bibliothèques intactes, aucune ressource externe.')
+    print(f'OK : {len(PAGES)} pages à jour avec leur CSP, {len(VENDOR) + len(COACH_LIB)} bibliothèques intactes, aucune ressource externe.')
 
 
 if __name__ == '__main__':

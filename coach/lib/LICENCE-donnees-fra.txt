@@ -1,0 +1,3 @@
+lang/fra.traineddata.gz : modèle de reconnaissance du français (Tesseract, « 4.0.0_best_int »),
+paquet npm @tesseract.js-data/fra 1.0.0 (licence MIT) ; données d'origine : projet tesseract-ocr/tessdata
+(licence Apache 2.0). Source : https://github.com/naptha/tessdata

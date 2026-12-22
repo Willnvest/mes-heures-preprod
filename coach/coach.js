@@ -4,15 +4,16 @@
 (function () {
   'use strict';
   const M = self.MCMoteur, D = self.MCDialogue, B = self.MCDonnees, api = B.api;
+  const K = self.MCCategories, C = self.MCConnaissances, L = self.MCLecteur, R = self.MCReleves;
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const E = M.euros;
   const auj = () => M.iso(new Date());
   const dateFr = (iso) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '');
-  const NOMS = D.NOMS;
-  const nomCat = (c) => NOMS[c] || c || 'Autre';
+  const nomCat = (c) => K.nom(c || 'autre');
+  const nomMois = (mm) => new Date(Number(mm.slice(0, 4)), Number(mm.slice(5, 7)) - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
 
-  const S = { vue: 'chargement', onglet: 'argent', etat: null, d: null, chat: [], conv: D.creer(), journal: null, importe: null, offres: [], occupe: false, erreur: null, budgetDettes: '' };
+  const S = { vue: 'chargement', onglet: 'argent', etat: null, d: null, chat: [], conv: D.creer(), journal: null, importe: null, importProgres: '', offres: [], occupe: false, erreur: null, budgetDettes: '' };
 
   function toast(msg, ko) { const t = $('#toast'); t.textContent = msg; t.className = 'on' + (ko ? ' ko' : ''); clearTimeout(toast.h); toast.h = setTimeout(() => { t.className = ''; }, 4200); }
 
@@ -97,7 +98,16 @@
   }
 
   const ligne = (lib, mt, extra) => `<li><span class="lib">${lib}</span>${extra || ''}<span class="mt">${mt}</span></li>`;
-  const optionsCat = (sel) => Object.keys(NOMS).map((k) => `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(NOMS[k])}</option>`).join('');
+  // Liste groupée : catégorie principale (« en général ») puis ses détails. filtre : 'depenses', 'revenus' ou rien.
+  function optionsCat(sel, filtre) {
+    let h = '', ouvert = false;
+    for (const e of K.liste(filtre)) {
+      const o = `<option value="${e.cle}"${e.cle === sel ? ' selected' : ''}>`;
+      if (!e.niveau) { if (ouvert) h += '</optgroup>'; h += `<optgroup label="${esc(e.nom)}">${o}${esc(e.nom)} (en général)</option>`; ouvert = true; }
+      else h += `${o}${esc(e.nom)}</option>`;
+    }
+    return h + (ouvert ? '</optgroup>' : '');
+  }
 
   function vueArgent(c) {
     const d = S.d, r = c.reste;
@@ -121,16 +131,22 @@
     }
     html += `<form data-f="solde" class="rangee"><input name="montant" inputmode="decimal" placeholder="Solde actuel (ex. 850 ou -120)" aria-label="Solde actuel" required style="flex:1"><button class="btn doux">Mettre à jour</button></form></section>`;
 
-    // Catégories et budgets
-    const suivi = M.suiviBudget(d.budgets, d.flux, M.moisDe(auj()));
-    const cats = Object.entries(c.mois.parCategorie).sort((a, b) => b[1] - a[1]);
-    html += `<section class="carte"><h2>Ce mois-ci par catégorie</h2>${cats.length ? '<ul class="lignes">' + cats.map(([k, v]) => {
-      const b = suivi.find((x) => x.categorie === k);
-      return `<li><span class="lib">${esc(nomCat(k))}${b ? `<div class="barre"><i class="${b.depasse ? 'ko' : ''}" style="width:${Math.min(100, b.pourcentage)}%"></i></div><span class="petit">${b.pourcentage} % de ${E(b.plafond)}</span>` : ''}</span><span class="mt">${E(v)}</span></li>`;
+    // Catégories et plafonds (une rentrée d'argent n'est jamais un plafond : signalée à part)
+    const budgetsDepenses = d.budgets.filter((b) => !K.estRevenu(b.categorie));
+    const fauxPlafonds = d.budgets.filter((b) => K.estRevenu(b.categorie));
+    const suivi = M.suiviBudget(budgetsDepenses, d.flux, M.moisDe(auj()));
+    const barre = (b) => (b ? `<div class="barre"><i class="${b.depasse ? 'ko' : ''}" style="width:${Math.min(100, b.pourcentage || 0)}%"></i></div><span class="petit">${b.pourcentage} % du plafond de ${E(b.plafond)}${b.depasse ? ' · dépassé de ' + E(-b.reste) : ' · reste ' + E(b.reste)}</span>` : '');
+    const racines = Object.entries(c.mois.parRacine).sort((a, b) => b[1] - a[1]);
+    html += `<section class="carte"><h2>Ce mois-ci par catégorie</h2>${racines.length ? '<ul class="lignes">' + racines.map(([p, v]) => {
+      const sous = Object.entries(c.mois.parCategorie).filter(([k]) => M.racineCat(k) === p && k !== p).sort((a, b) => b[1] - a[1]);
+      const detail = sous.length ? '<span class="petit">' + sous.map(([k, x]) => { const bs = suivi.find((b) => b.categorie === k); return esc(K.nom(k, true)) + ' ' + E(x) + (bs ? ' (' + bs.pourcentage + ' % du plafond)' : ''); }).join(' · ') + '</span>' : '';
+      return `<li><span class="lib"><b>${esc(nomCat(p))}</b><br>${detail}${barre(suivi.find((b) => b.categorie === p))}</span><span class="mt">${E(v)}</span></li>`;
     }).join('') + '</ul>' : '<p class="petit">Aucune dépense enregistrée ce mois-ci.</p>'}
-      ${suivi.filter((b) => !c.mois.parCategorie[b.categorie]).map((b) => `<p class="petit">${esc(nomCat(b.categorie))} : 0 € sur ${E(b.plafond)}</p>`).join('')}
-      <details><summary>Fixer un plafond pour une catégorie</summary><form data-f="budget" class="grille2"><select name="categorie" aria-label="Catégorie">${optionsCat('courses')}</select><input name="plafond" inputmode="decimal" placeholder="Plafond (€)" required aria-label="Plafond"><button class="btn doux">Enregistrer</button></form>
-      ${repartition(c)}</details></section>`;
+      ${suivi.filter((b) => !b.depense).map((b) => `<p class="petit">${esc(nomCat(b.categorie))} : 0 € sur ${E(b.plafond)}</p>`).join('')}
+      ${fauxPlafonds.length ? `<div class="alerte"><b>À corriger :</b> ${fauxPlafonds.map((b) => esc(nomCat(b.categorie)) + ' ' + E(b.plafond)).join(', ')} ${fauxPlafonds.length > 1 ? 'sont des rentrées' : 'est une rentrée'} d’argent, pas ${fauxPlafonds.length > 1 ? 'des plafonds' : 'un plafond'} de dépense. Un plafond sert à limiter une dépense (courses, restaurant…). Vos revenus vont dans « Rentrées et charges régulières », plus bas.
+        <div class="rangee">${fauxPlafonds.map((b) => `<button class="btn mini" data-a="convertirBudget" data-id="${esc(b.id)}">Transformer « ${esc(nomCat(b.categorie))} » en revenu régulier</button>`).join('')}</div></div>` : ''}
+      <details><summary>Fixer un plafond pour une dépense</summary><p class="petit">Choisissez une catégorie entière (« Courses (en général) ») ou un détail (« Boulangerie, pâtisserie »). La barre devient rouge si vous dépassez. Valable pour le mois en cours.</p><form data-f="budget" class="grille2"><select name="categorie" aria-label="Catégorie">${optionsCat('courses', 'depenses')}</select><input name="plafond" inputmode="decimal" placeholder="Plafond (€)" required aria-label="Plafond"><button class="btn doux">Enregistrer</button></form></details>
+      <details><summary>Repère 50/30/20</summary>${repartition(c)}</details></section>`;
 
     // Opérations
     const derniers = [...d.flux].sort((a, b) => (a.jour < b.jour ? 1 : -1)).slice(0, 15);
@@ -140,16 +156,36 @@
       `<button class="btn mini doux" data-a="suppr" data-t="flux" data-id="${esc(f.id)}" aria-label="Supprimer">✕</button>`)).join('') + '</ul>' : '<p class="petit">Rien pour l’instant. Le plus simple : l’onglet Money coach, « J’ai dépensé 65 € au supermarché hier ».</p>'}
       <details><summary>Ajouter une opération</summary><form data-f="flux"><div class="grille2"><div><label>Sens</label><select name="sens"><option value="sortie">Dépense</option><option value="entree">Rentrée</option></select></div>
         <div><label>Montant (€)</label><input name="montant" inputmode="decimal" required></div><div><label>Date</label><input name="jour" type="date" value="${auj()}" max="${auj()}" required></div>
-        <div><label>Catégorie</label><select name="categorie">${optionsCat('courses')}</select></div></div><label>Libellé</label><input name="libelle" maxlength="120">
+        <div><label>Catégorie</label><select name="categorie">${optionsCat('courses')}</select></div></div><label>Libellé (facultatif)</label><input name="libelle" maxlength="120" placeholder="Ex. Boulangerie du marché">
         <label>Nature</label><select name="statut"><option value="reel">Réelle (déjà payée ou reçue)</option><option value="estime">Estimation (pas encore reçue)</option></select><div class="rangee"><button class="btn">Ajouter</button></div></form></details>
-      <details><summary>Importer un relevé bancaire (fichier CSV)</summary><p class="petit">Le fichier est lu sur ce téléphone. Seules les opérations que vous validez sont enregistrées. Aucune connexion à votre banque.</p>
-        <input type="file" accept=".csv,text/csv" data-a="csv" aria-label="Fichier CSV">${S.importe ? apercuImport() : ''}</details></section>`;
+      <details${S.importe || S.importProgres ? ' open' : ''}><summary>Importer un relevé bancaire</summary><p class="petit">Formats acceptés : <b>PDF</b> de la banque, <b>photo ou capture d’écran</b> (JPG, PNG…), <b>Excel</b>, OpenOffice, CSV, OFX, QIF, XML bancaire ou texte. Le fichier est lu sur ce téléphone, rien n’est envoyé ailleurs. Vous vérifiez chaque ligne avant d’enregistrer. Aucune connexion à votre banque.</p>
+        <label class="btn doux fichier">Choisir un fichier<input type="file" accept="${esc(L.ACCEPT)}" data-a="releve" aria-label="Relevé bancaire"></label>
+        ${S.importProgres ? `<p class="petit" role="status">${esc(S.importProgres)}</p>` : ''}${S.importe ? apercuImport() : ''}</details></section>`;
 
-    // Charges régulières
-    html += `<section class="carte"><h2>Dépenses et revenus réguliers</h2>${d.recurrents.length ? '<ul class="lignes">' + d.recurrents.map((x) => ligne(
-      `${esc(x.libelle)}<br><span class="petit">${{ revenu: 'Revenu', charge: 'Charge', abonnement: 'Abonnement' }[x.type]} · ${esc(x.frequence)}${x.jour ? ' · le ' + x.jour : ''}${x.frequence !== 'mensuel' ? ' · ' + E(M.mensuel(x)) + '/mois' : ''}</span>`,
-      `<span class="${x.type === 'revenu' ? 'pos' : ''}">${E(x.montant)}</span>`, `<button class="btn mini doux" data-a="suppr" data-t="recurrents" data-id="${esc(x.id)}" aria-label="Supprimer">✕</button>`)).join('') + '</ul>' : '<p class="petit">Aucun. Exemple : « Mon loyer est de 600 € par mois, le 5 ».</p>'}
-      <p class="petit">Par mois : revenus ${E(c.ch.revenus)} · charges ${E(c.ch.charges)} · abonnements ${E(c.ch.abonnements)}.</p></section>`;
+    // Rentrées et charges régulières : plusieurs lignes possibles pour une même catégorie, regroupées avec sous-total.
+    const TYPES = [['revenu', 'Revenus'], ['charge', 'Charges'], ['abonnement', 'Abonnements']];
+    const mensuelDe = (xs) => xs.reduce((s, x) => s + M.mensuel(x), 0);
+    html += `<section class="carte"><h2>Rentrées et charges régulières</h2><p class="petit">Ce qui revient chaque mois (ou chaque semaine, trimestre, année). Vous pouvez ajouter plusieurs lignes dans la même catégorie, par exemple plusieurs commerces pour les courses.</p>`;
+    for (const [t, titre] of TYPES) {
+      const lignes = d.recurrents.filter((x) => x.type === t);
+      if (!lignes.length) continue;
+      const groupes = {};
+      for (const x of lignes) (groupes[M.racineCat(x.categorie)] = groupes[M.racineCat(x.categorie)] || []).push(x);
+      html += `<h3>${titre} · ${E(mensuelDe(lignes))} par mois</h3><ul class="lignes">` + Object.entries(groupes).sort((a, b) => mensuelDe(b[1]) - mensuelDe(a[1])).map(([p, xs]) =>
+        (xs.length > 1 ? `<li class="groupe"><span class="lib"><b>${esc(nomCat(p))}</b> <span class="petit">(${xs.length} lignes)</span></span><span class="mt">${E(mensuelDe(xs))}/mois</span></li>` : '')
+        + xs.map((x) => ligne(`${xs.length > 1 ? '<span class="retrait">' : ''}${esc(x.libelle)}<br><span class="petit">${esc(nomCat(x.categorie))} · ${esc(x.frequence)}${x.jour ? ' · le ' + x.jour : ''}${x.frequence !== 'mensuel' ? ' · ' + E(M.mensuel(x)) + '/mois' : ''}</span>${xs.length > 1 ? '</span>' : ''}`,
+          `<span class="${t === 'revenu' ? 'pos' : ''}">${E(x.montant)}</span>`, `<button class="btn mini doux" data-a="suppr" data-t="recurrents" data-id="${esc(x.id)}" aria-label="Supprimer">✕</button>`)).join('')).join('') + '</ul>';
+    }
+    if (!d.recurrents.length) html += '<p class="petit">Aucune ligne pour l’instant. Ajoutez votre salaire, vos aides, votre loyer, vos factures et vos abonnements avec le formulaire ci-dessous, ou dites-le dans Money coach : « Mon loyer est de 600 € par mois, le 5 ».</p>';
+    html += `<p class="petit">Par mois : revenus ${E(c.ch.revenus)} · charges ${E(c.ch.charges)} · abonnements ${E(c.ch.abonnements)}.</p>
+      <details${d.recurrents.length ? '' : ' open'}><summary>Ajouter une rentrée ou une charge régulière</summary><form data-f="recurrent"><div class="grille2">
+        <div><label>Type</label><select name="type" data-a="typeRecurrent"><option value="charge">Charge (loyer, facture…)</option><option value="abonnement">Abonnement</option><option value="revenu">Revenu (salaire, aide…)</option></select></div>
+        <div><label>Montant (€)</label><input name="montant" inputmode="decimal" required></div>
+        <div><label>Fréquence</label><select name="frequence"><option value="mensuel">Chaque mois</option><option value="hebdomadaire">Chaque semaine</option><option value="trimestriel">Chaque trimestre</option><option value="annuel">Chaque année</option></select></div>
+        <div><label>Jour du mois (facultatif)</label><input name="jour" inputmode="numeric" placeholder="1 à 31"></div></div>
+        <label>Catégorie</label><select name="categorie" data-role="catRecurrent">${optionsCat('logement', 'depenses')}</select>
+        <label>Nom (ex. « Boucherie Martin », « Forfait mobile »)</label><input name="libelle" maxlength="120">
+        <div class="rangee"><button class="btn">Ajouter</button></div></form></details></section>`;
 
     // Crédits
     html += vueDettes(c);
@@ -225,20 +261,43 @@
     return `<svg class="courbe" viewBox="0 0 ${W} ${H}" role="img" aria-label="Évolution prévue du solde"><line x1="0" x2="${W}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="#e5605a" stroke-dasharray="4 4" stroke-width="1"/><path d="${dpath}" fill="none" stroke="#4a9eea" stroke-width="2.5"/></svg>`;
   }
 
+  // Aperçu modifiable : chaque ligne peut être décochée, changée de sens ou de catégorie avant l'enregistrement.
   function apercuImport() {
     const im = S.importe;
-    if (!im.ok) return `<p class="neg">${esc(im.raison)}</p>`;
-    const n = im.nouvelles.length;
-    return `<p>${im.operations.length} opérations lues · <b>${n} nouvelles</b>${im.doublons ? ' · ' + im.doublons + ' déjà présentes (ignorées)' : ''}${im.rejets.length ? ' · ' + im.rejets.length + ' lignes illisibles (' + im.rejets.slice(0, 5).map((r) => 'ligne ' + r.ligne).join(', ') + ')' : ''}.</p>
-      <ul class="lignes">${im.nouvelles.slice(0, 8).map((o) => ligne(`${esc(o.libelle)}<br><span class="petit">${dateFr(o.jour)} · ${esc(nomCat(o.categorie))}</span>`, (o.sens === 'entree' ? '+ ' : '− ') + E(o.montant))).join('')}</ul>
-      ${n > 8 ? `<p class="petit">… et ${n - 8} autres.</p>` : ''}<div class="rangee">${n ? `<button class="btn" data-a="importer">Enregistrer ces ${n} opérations</button>` : ''}<button class="btn doux" data-a="annulerImport">Annuler</button></div>`;
+    if (!im.ok) return `<p class="neg">${esc(im.raison)}</p><div class="rangee"><button class="btn doux" data-a="annulerImport">Fermer</button></div>`;
+    const ops = im.operations, n = ops.filter((o) => o.garder).length, aVerifier = ops.filter((o) => o.sensDeduit).length;
+    const sorties = ops.filter((o) => o.garder && o.sens === 'sortie').reduce((s, o) => s + o.montant, 0), entrees = ops.filter((o) => o.garder && o.sens === 'entree').reduce((s, o) => s + o.montant, 0);
+    return `<p>${ops.length + im.doublons} opérations lues · <b>${ops.length} nouvelles</b>${im.doublons ? ' · ' + im.doublons + ' déjà enregistrées (ignorées)' : ''}${im.rejets && im.rejets.length ? ' · ' + im.rejets.length + ' lignes illisibles écartées' : ''}.</p>
+      ${im.ocr ? '<p class="alerte">Relevé lu sur une image : vérifiez chaque montant et chaque date avant d’enregistrer (la lecture d’une photo peut se tromper d’un chiffre).</p>' : ''}
+      ${aVerifier ? `<p class="petit"><span class="badge att">sens à vérifier</span> sur ${aVerifier} ligne(s) : je n’ai pas pu savoir avec certitude s’il s’agit d’une dépense ou d’une rentrée.</p>` : ''}
+      ${im.avertissement ? `<p class="petit">${esc(im.avertissement)}</p>` : ''}
+      ${ops.length ? `<div class="rangee"><button class="btn mini doux" data-a="impTout" data-v="1">Tout cocher</button><button class="btn mini doux" data-a="impTout" data-v="0">Tout décocher</button></div>
+      <ul class="lignes import">${ops.map((o, i) => `<li class="${o.garder ? '' : 'ecarte'}"><input type="checkbox" data-a="impSel" data-i="${i}"${o.garder ? ' checked' : ''} aria-label="Garder cette ligne">
+        <span class="lib">${esc(o.libelle || '(sans libellé)')}<br><span class="petit">${dateFr(o.jour)}${o.sensDeduit ? ' · <span class="badge att">sens à vérifier</span>' : ''}</span>
+        <span class="choix"><select data-a="impSens" data-i="${i}" aria-label="Sens"><option value="sortie"${o.sens === 'sortie' ? ' selected' : ''}>Dépense</option><option value="entree"${o.sens === 'entree' ? ' selected' : ''}>Rentrée</option></select>
+        <select data-a="impCat" data-i="${i}" aria-label="Catégorie">${optionsCat(o.categorie, o.sens === 'entree' ? 'revenus' : 'depenses')}</select></span></span>
+        <span class="mt ${o.sens === 'entree' ? 'pos' : ''}">${o.sens === 'entree' ? '+' : '−'} ${E(o.montant)}</span></li>`).join('')}</ul>
+      <p class="petit">Sélection : ${n} opérations · dépenses ${E(sorties)} · rentrées ${E(entrees)}.</p>` : ''}
+      <div class="rangee">${n ? `<button class="btn" data-a="importer">Enregistrer la sélection (${n})</button>` : ''}<button class="btn doux" data-a="annulerImport">Annuler</button></div>`;
+  }
+  async function lireReleve(f) {
+    S.importe = null; S.importProgres = 'Lecture de « ' + f.name + ' »…'; afficher();
+    const r = await L.lire(f, (t) => { S.importProgres = t; const z = document.querySelector('[role=status]'); if (z) z.textContent = t; });
+    S.importProgres = '';
+    if (r.ok) {
+      const tri = R.sansDoublons(r.operations, S.d.flux);
+      r.doublons = tri.doublons;
+      r.operations = tri.nouvelles.sort((a, b) => (a.jour < b.jour ? 1 : -1)).map((o) => ({ ...o, garder: true, categorie: D.categorie(o.libelle, o.sens) || (o.sens === 'entree' ? 'autres_revenus' : 'autre') }));
+      if (!r.operations.length && !r.doublons) { r.ok = false; r.raison = 'Aucune opération trouvée dans ce fichier.'; }
+    }
+    S.importe = r; afficher();
   }
 
   function vueCoach(c) {
     let html = `<section class="carte"><div class="chat" id="chat" aria-live="polite">${S.chat.map((m) => `<div class="bulle ${m.qui}">${esc(m.texte)}</div>`).join('')}</div>
       ${S.conv.attente && !S.conv.attente.manque ? '<div class="rangee"><button class="btn" data-a="dire" data-texte="oui">Oui, enregistrer</button><button class="btn doux" data-a="dire" data-texte="non">Non</button></div>' : ''}
       <form class="saisie" data-f="chat"><input name="texte" autocomplete="off" maxlength="500" placeholder="Écrivez ici…" aria-label="Message"><button class="btn">Envoyer</button></form>
-      <div class="suggestions">${['Combien il me reste ?', 'Est-ce que je vais être à découvert ?', 'Comment je m’en sors ?', 'Où faire des économies ?', 'aide'].map((s) => `<button data-a="dire" data-texte="${esc(s)}">${esc(s)}</button>`).join('')}</div></section>`;
+      <div class="suggestions">${['Où part mon argent ?', 'Combien il me reste ?', 'Est-ce que je vais être à découvert ?', 'Comment faire des économies ?', 'Que dois-tu savoir de moi ?', 'Combien je peux épargner ?', 'aide'].map((s) => `<button data-a="dire" data-texte="${esc(s)}">${esc(s)}</button>`).join('')}</div></section>`;
     html += fiches();
     html += `<section class="carte"><h2>Rapport du mois</h2><p class="petit">Un résumé imprimable ou à enregistrer en PDF (menu du navigateur → Imprimer).</p><div class="rangee"><button class="btn doux" data-a="rapport">Afficher le rapport</button></div>${S.rapport ? rapport(c) : ''}</section>`;
     html += reglages();
@@ -279,17 +338,61 @@
         ${S.journal ? '<ul class="lignes">' + S.journal.map((j) => ligne(`${esc(j.action)}${j.objet ? ' · ' + esc(j.objet) : ''}`, `<span class="petit">${esc(new Date(j.at).toLocaleString('fr-FR'))}</span>`)).join('') + '</ul>' : ''}</section>` : ''}`;
   }
 
+  // Ce que je sais et ce qui manque pour des conseils précis (utilisé par Mes économies et par la conversation).
+  function etatInfos(c) {
+    const d = S.d, j = auj();
+    const moisAvec = new Set(d.flux.filter((f) => f.statut === 'reel' && f.jour < M.moisDe(j) + '-01').map((f) => M.moisDe(f.jour))).size;
+    return [
+      { ok: d.recurrents.some((x) => x.type === 'revenu'), titre: 'Vos revenus réguliers', pourquoi: 'pour calculer ce que vous pouvez dépenser et épargner', exemple: 'Je touche 1 580 € de salaire par mois' },
+      { ok: d.recurrents.some((x) => x.type === 'charge'), titre: 'Vos charges fixes (loyer, énergie, assurances…)', pourquoi: 'pour repérer les contrats à comparer', exemple: 'Mon loyer est de 600 € par mois, le 5' },
+      { ok: d.recurrents.some((x) => x.type === 'abonnement'), titre: 'Vos abonnements (téléphone, internet, vidéo…)', pourquoi: 'pour trouver ceux qui coûtent cher ou servent peu', exemple: 'Je suis abonné à Netflix pour 13,49 € par mois' },
+      { ok: moisAvec >= 1, titre: 'Vos dépenses d’au moins un mois complet', pourquoi: 'pour voir où part l’argent et suivre l’évolution', exemple: null, importer: true, detail: moisAvec ? '' : 'importez le relevé du mois dernier' },
+      { ok: !!(c.solde && Number.isFinite(c.solde.montant)), titre: 'Le solde actuel de votre compte', pourquoi: 'pour prévoir un éventuel découvert', exemple: 'Mon solde est de 850 €' },
+      { ok: !!(c.epargne && Number.isFinite(c.epargne.montant)), titre: 'Votre épargne disponible', pourquoi: 'pour savoir si vous avez une réserve en cas de coup dur', exemple: 'J’ai 500 € d’épargne' },
+      { ok: d.dettes.length > 0, facultatif: true, titre: 'Vos crédits, s’il y en a', pourquoi: 'pour calculer votre taux d’endettement et le meilleur ordre de remboursement', exemple: 'Je dois 3 000 € à Cofidis, 120 € par mois, 19,9 %' },
+    ];
+  }
+
   function vueEconomies(c) {
-    const d = S.d, b = c.bilan;
-    let html = `<section class="carte"><h2>Mes économies</h2><ul class="lignes">${ligne('Potentielles (pistes)', E(c.pistes.reduce((s, p) => s + p.montant_mensuel, 0) + b.potentielles) + '/mois')}${ligne('Acceptées (à faire)', E(b.acceptees) + '/mois')}${ligne('<b>Réalisées</b> (constatées)', '<b>' + E(b.realisees) + '/mois</b>')}</ul>
-      <p class="petit">Soit ${E(b.realiseesParAn)} par an réellement économisés. Une économie n’est « réalisée » que lorsque vous l’avez constatée.</p></section>`;
-    html += `<section class="carte"><h2>Pistes</h2>${c.pistes.length ? '<ul class="lignes">' + c.pistes.map((p, i) => `<li><span class="lib">${esc(p.libelle)}${p.aVerifier ? '<br><span class="petit">' + esc(p.aVerifier) + '</span>' : ''}</span><span><span class="mt">${E(p.montant_mensuel)}/mois</span><br><button class="btn mini" data-a="piste" data-i="${i}" data-s="acceptee">Je le fais</button> <button class="btn mini doux" data-a="piste" data-i="${i}" data-s="refusee">Non</button></span></li>`).join('') + '</ul>' : '<p class="petit">Aucune piste pour l’instant. Ajoutez vos abonnements et charges régulières pour que je les examine.</p>'}</section>`;
+    const d = S.d, b = c.bilan, infos = etatInfos(c), manque = infos.filter((x) => !x.ok);
+    const potentiel = c.pistes.reduce((s, p) => s + p.montant_mensuel, 0) + b.potentielles;
+    let html = `<section class="carte"><h2>Mes économies</h2>
+      <details${d.economies.length ? '' : ' open'}><summary>Comment ça marche ?</summary><ol class="etapes">
+        <li><b>Je regarde vos chiffres.</b> Avec vos revenus, vos charges, vos abonnements et vos dépenses, je repère ce qui peut baisser.</li>
+        <li><b>Je vous propose des pistes.</b> Chacune indique un montant possible par mois. Ce n’est qu’une estimation tant que rien n’est fait.</li>
+        <li><b>Vous choisissez.</b> « Je le fais » ajoute la piste à votre suivi. « Non » la retire.</li>
+        <li><b>Vous confirmez.</b> Quand c’est fait (contrat changé, abonnement résilié…), touchez « C’est fait » : l’économie est alors comptée comme réalisée.</li>
+      </ol><p class="petit">Vous pouvez aussi noter vos propres idées d’économie en bas de page.</p></details>
+      <ul class="lignes">${ligne('Possibles <span class="petit">(pistes encore à étudier)</span>', E(potentiel) + '/mois')}${ligne('Décidées <span class="petit">(vous avez dit « Je le fais »)</span>', E(b.acceptees) + '/mois')}${ligne('<b>Réalisées</b> <span class="petit">(vous avez confirmé)</span>', '<b>' + E(b.realisees) + '/mois</b>')}</ul>
+      <p class="petit">${b.realisees ? 'Soit ' + E(b.realiseesParAn) + ' par an réellement économisés. Bravo.' : 'Rien de réalisé pour l’instant : commencez par une seule piste, la plus simple.'}</p></section>`;
+
+    if (manque.length) html += `<section class="carte"><h2>Pour des pistes plus précises</h2><p class="petit">Plus je connais votre situation, plus mes pistes sont justes. Il me manque :</p><ul class="lignes">${manque.map((x) => `<li><span class="lib"><b>${esc(x.titre)}</b>${x.facultatif ? ' <span class="petit">(si vous en avez)</span>' : ''}<br><span class="petit">${esc(x.detail ? x.detail + ', ' : '')}${esc(x.pourquoi)}.</span></span>${x.importer ? '<button class="btn mini" data-onglet="argent">Importer</button>' : `<button class="btn mini doux" data-a="exemplePhrase" data-texte="${esc(x.exemple)}">Le dire</button>`}</li>`).join('')}</ul>
+      <p class="petit">« Le dire » ouvre Money coach avec une phrase d’exemple à adapter avant d’envoyer. Déjà connu : ${infos.length - manque.length} sur ${infos.length}.</p></section>`;
+
+    html += `<section class="carte"><h2>Pistes calculées pour vous</h2><p class="petit">Calculées avec vos chiffres. Les montants sont des estimations à vérifier.</p>${c.pistes.length ? '<ul class="lignes">' + c.pistes.map((p, i) => `<li><span class="lib">${esc(p.libelle)}${p.aVerifier ? '<br><span class="petit">' + esc(p.aVerifier) + '</span>' : ''}</span><span><span class="mt">${p.montant_mensuel ? E(p.montant_mensuel) + '/mois' : 'à chiffrer'}</span><br><button class="btn mini" data-a="piste" data-i="${i}" data-s="acceptee">Je le fais</button> <button class="btn mini doux" data-a="piste" data-i="${i}" data-s="refusee">Non</button></span></li>`).join('') + '</ul>' : '<p class="petit">Aucune piste pour l’instant. Ajoutez vos abonnements, vos charges régulières et un relevé pour que je les examine.</p>'}</section>`;
+
+    // Idées par poste : les postes où vous dépensez le plus, avec des conseils concrets.
+    const moy = M.moyennesParCategorie(d.flux, auj(), 3);
+    const parRacine = {};
+    for (const [k, v] of Object.entries(moy.nbMois ? moy.parCategorie : c.mois.parCategorie)) parRacine[M.racineCat(k)] = (parRacine[M.racineCat(k)] || 0) + v;
+    const regParRacine = {};
+    for (const x of d.recurrents) if (x.type !== 'revenu') regParRacine[M.racineCat(x.categorie)] = (regParRacine[M.racineCat(x.categorie)] || 0) + M.mensuel(x);
+    for (const [p, v] of Object.entries(regParRacine)) parRacine[p] = Math.max(parRacine[p] || 0, v);
+    const postes = Object.entries(parRacine).filter(([p]) => C.CONSEILS[p]).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    html += `<section class="carte"><h2>Idées par poste de dépense</h2><p class="petit">${postes.length ? 'Vos plus gros postes' + (moy.nbMois ? ' (moyenne sur ' + moy.nbMois + ' mois)' : '') + ', avec des idées concrètes. Touchez un poste pour les voir.' : 'Quand vous aurez enregistré des dépenses, vos plus gros postes apparaîtront ici avec des idées concrètes.'}</p>
+      ${postes.map(([p, v]) => `<details><summary>${esc(nomCat(p))} · ${E(v)} par mois</summary><ul class="lignes">${C.CONSEILS[p].map((t, i) => `<li><span class="lib">${esc(t)}</span><button class="btn mini doux" data-a="idee" data-p="${esc(p)}" data-i="${i}">Je vais le faire</button></li>`).join('')}</ul></details>`).join('')}
+      ${!postes.length ? `<details><summary>Voir des idées générales</summary><ul class="hyp">${['courses', 'energie', 'telephone_internet', 'abonnements', 'banque'].map((p) => `<li><b>${esc(nomCat(p))}</b> : ${esc(C.CONSEILS[p][0])}</li>`).join('')}</ul></details>` : ''}</section>`;
+
     const enCours = d.economies.filter((e) => e.statut === 'acceptee' || e.statut === 'realisee');
-    if (enCours.length) html += `<section class="carte"><h2>Suivi</h2><ul class="lignes">${enCours.map((e) => ligne(`${esc(e.libelle)}<br><span class="petit">${e.statut === 'realisee' ? 'réalisée le ' + dateFr(e.constatee_le) : 'acceptée, pas encore constatée'}</span>`, E(e.montant_mensuel) + '/mois',
-      e.statut === 'acceptee' ? `<button class="btn mini" data-a="realisee" data-id="${esc(e.id)}">C’est fait</button>` : '')).join('')}</ul></section>`;
+    html += `<section class="carte"><h2>Mon suivi</h2>${enCours.length ? `<ul class="lignes">${enCours.map((e) => ligne(`${esc(e.libelle)}<br><span class="petit">${e.statut === 'realisee' ? 'réalisée le ' + dateFr(e.constatee_le) : 'décidée : à faire, puis à confirmer'}</span>`, (e.montant_mensuel ? E(e.montant_mensuel) + '/mois' : '<span class="petit">montant à préciser</span>'),
+      (e.statut === 'acceptee' ? `<button class="btn mini" data-a="realisee" data-id="${esc(e.id)}">C’est fait</button> ` : '') + `<button class="btn mini doux" data-a="suppr" data-t="economies" data-id="${esc(e.id)}" aria-label="Retirer">✕</button>`)).join('')}</ul>` : '<p class="petit">Rien pour l’instant. Choisissez une piste ou une idée ci-dessus.</p>'}
+      <details><summary>Ajouter ma propre économie</summary><form data-f="economie"><label>Ce que je fais (ex. « Je prends mon café à la maison »)</label><input name="libelle" maxlength="160" required>
+        <div class="grille2"><div><label>Économie estimée par mois (€)</label><input name="montant" inputmode="decimal" required></div><div><label>Où j’en suis</label><select name="statut"><option value="acceptee">Je vais le faire</option><option value="realisee">C’est déjà fait</option></select></div></div>
+        <div class="rangee"><button class="btn doux">Ajouter</button></div></form></details></section>`;
+
     const abos = d.recurrents.filter((x) => x.type === 'abonnement');
-    if (abos.length) html += `<section class="carte"><h2>Mes abonnements</h2><ul class="lignes">${abos.map((a) => `<li><span class="lib">${esc(a.libelle)}<br><span class="petit">${E(M.mensuel(a))}/mois</span></span><select data-a="utilite" data-id="${esc(a.id)}" aria-label="Utilité" style="width:auto">${[['inconnue', 'Utilité ?'], ['utile', 'Utile'], ['a_verifier', 'À vérifier'], ['inutile', 'Inutile']].map(([v, l]) => `<option value="${v}"${a.utilite === v ? ' selected' : ''}>${l}</option>`).join('')}</select></li>`).join('')}</ul></section>`;
-    if (c.anomalies.length) html += `<section class="carte"><h2>À vérifier</h2><ul class="hyp">${c.anomalies.map((a) => `<li>${esc(a.message)}</li>`).join('')}</ul></section>`;
+    if (abos.length) html += `<section class="carte"><h2>Mes abonnements</h2><p class="petit">Total ${E(abos.reduce((s, a) => s + M.mensuel(a), 0))} par mois. Indiquez pour chacun s’il vous sert vraiment : ceux marqués « Inutile » deviennent des pistes de résiliation.</p><ul class="lignes">${abos.map((a) => `<li><span class="lib">${esc(a.libelle)}<br><span class="petit">${esc(nomCat(a.categorie))} · ${E(M.mensuel(a))}/mois</span></span><select data-a="utilite" data-id="${esc(a.id)}" aria-label="Utilité" style="width:auto">${[['inconnue', 'Utile ?'], ['utile', 'Utile'], ['a_verifier', 'À vérifier'], ['inutile', 'Inutile']].map(([v, l]) => `<option value="${v}"${a.utilite === v ? ' selected' : ''}>${l}</option>`).join('')}</select></li>`).join('')}</ul></section>`;
+    if (c.anomalies.length) html += `<section class="carte"><h2>À vérifier</h2><p class="petit">Des opérations inhabituelles repérées dans vos relevés.</p><ul class="hyp">${c.anomalies.map((a) => `<li>${esc(a.message)}</li>`).join('')}</ul></section>`;
     html += comparateur();
     return html;
   }
@@ -313,7 +416,9 @@
       try { await executer(r.action); S.chat.push({ qui: 'coach', texte: r.reponse }); await recharger(); return; }
       catch (e) { S.chat.push({ qui: 'coach', texte: 'Je n’ai pas pu enregistrer : ' + e.message }); return afficher(); }
     }
-    S.chat.push({ qui: 'coach', texte: r.demande ? repondreQuestion(r.demande) : r.reponse });
+    let rep;
+    try { rep = r.demande ? repondreQuestion(r.demande) : r.reponse; } catch (e) { rep = 'Je n’ai pas pu faire ce calcul (' + e.message + ').'; }
+    S.chat.push({ qui: 'coach', texte: rep });
     afficher();
   }
   async function executer(a) {
@@ -332,33 +437,131 @@
     if (d < Math.min(j, fin(y, m))) return M.iso(new Date(y, m - 1, Math.min(j, fin(y, m))));
     return M.iso(new Date(m === 12 ? y + 1 : y, m % 12, Math.min(j, fin(m === 12 ? y + 1 : y, (m % 12) + 1))));
   }
+  // Dépenses d'une période, par catégorie détaillée.
+  function depensesPeriode(periode) {
+    const j = auj(), [y, m] = j.split('-').map(Number), flux = S.d.flux;
+    if (periode === 'moyenne') {
+      const r = M.moyennesParCategorie(flux, j, 3);
+      if (!r.nbMois) return { vide: true, libelle: 'en moyenne par mois', raison: 'il me faut au moins un mois complet de dépenses (importez le relevé du mois dernier)' };
+      return { libelle: 'en moyenne par mois (sur ' + r.nbMois + ' mois complet' + (r.nbMois > 1 ? 's' : '') + ')', par: r.parCategorie };
+    }
+    if (periode === 'annee') {
+      const par = {};
+      for (let k = 1; k <= m; k++) for (const [c, v] of Object.entries(M.resumeMois(flux, y + '-' + String(k).padStart(2, '0')).parCategorie)) par[c] = (par[c] || 0) + v;
+      return { libelle: 'depuis le 1er janvier ' + y, par };
+    }
+    const mm = periode === 'mois_dernier' ? M.iso(new Date(y, m - 2, 1)).slice(0, 7) : M.moisDe(j);
+    return { libelle: periode === 'mois_dernier' ? 'en ' + nomMois(mm) : 'ce mois-ci', par: M.resumeMois(flux, mm).parCategorie };
+  }
+  const somme = (par, cat) => Object.entries(par || {}).filter(([k]) => !cat || M.dansCat(k, cat)).reduce((s, [, v]) => s + v, 0);
+  const pct = (a, b) => (b ? Math.round((a * 100) / b) + ' %' : '');
+  function parRacines(par) { const r = {}; for (const [k, v] of Object.entries(par || {})) r[M.racineCat(k)] = (r[M.racineCat(k)] || 0) + v; return Object.entries(r).sort((a, b) => b[1] - a[1]); }
+
   function repondreQuestion(q) {
-    const c = calculs();
-    if (q === 'reste') {
+    const c = calculs(), d = S.d;
+    const type = typeof q === 'string' ? q : q.type;
+    if (type === 'reste') {
       const r = c.reste;
       return 'Il vous reste ' + E(r.reste) + ' ce mois-ci.\n' + r.hypotheses.join('\n')
-        + (!S.d.flux.length ? '\nAttention : aucune opération enregistrée, ce chiffre est donc incomplet.' : !r.recu ? '\nAucune rentrée d’argent n’est enregistrée ce mois-ci : si votre salaire est arrivé, dites-le-moi (« J’ai reçu 1 450 € de salaire »).' : '');
+        + (!d.flux.length ? '\nAttention : aucune opération enregistrée, ce chiffre est donc incomplet.' : !r.recu ? '\nAucune rentrée d’argent n’est enregistrée ce mois-ci : si votre salaire est arrivé, dites-le-moi (« J’ai reçu 1 450 € de salaire »).' : '');
     }
-    if (q === 'prevision') {
+    if (type === 'prevision') {
       const p = c.prev;
       if (!p.possible) return p.raison + ' Par exemple : « Mon solde est de 850 € ».';
       return (p.risqueDecouvert ? 'Risque de découvert le ' + dateFr(p.premierSousSeuil) + '. ' : 'Pas de découvert prévu d’ici le ' + dateFr(p.au) + '. ')
         + 'Point le plus bas : ' + E(p.minimum.solde) + ' le ' + dateFr(p.minimum.jour) + '. Fiabilité : ' + p.fiabilite + '.\n' + p.hypotheses.join('\n');
     }
-    if (q === 'sante') {
+    if (type === 'sante') {
       const s = c.sante;
       return s.dimensions.map((x) => '• ' + x.nom + ' : ' + (x.note === null ? 'non évalué' : { solide: 'solide', fragile: 'fragile', a_renforcer: 'à renforcer' }[x.niveau]) + '. ' + x.explication).join('\n') + '\n' + s.message;
     }
-    if (q === 'economies') {
-      if (!c.pistes.length) return 'Je n’ai pas encore de piste. Dites-moi vos abonnements et charges régulières (« Netflix 13,49 € par mois ») pour que je les examine.';
-      return c.pistes.length + ' piste(s), jusqu’à ' + E(c.pistes.reduce((s, p) => s + p.montant_mensuel, 0)) + ' par mois si tout était fait :\n' + c.pistes.map((p) => '• ' + p.libelle).join('\n') + '\nDétails dans l’onglet « Mes économies ».';
+    if (type === 'economies') {
+      const out = [];
+      const dm = depensesPeriode('moyenne'), dp = dm.vide ? depensesPeriode('mois') : dm;
+      const top = parRacines(dp.par).slice(0, 3);
+      if (top.length) out.push('Vos plus gros postes de dépense ' + dp.libelle + ' :\n' + top.map(([p, v]) => '• ' + nomCat(p) + ' : ' + E(v)).join('\n'));
+      if (c.pistes.length) out.push(c.pistes.length + ' piste(s) calculée(s) avec vos chiffres' + (c.pistes.some((p) => p.montant_mensuel) ? ', jusqu’à ' + E(c.pistes.reduce((s, p) => s + p.montant_mensuel, 0)) + ' par mois si tout était fait' : '') + ' :\n' + c.pistes.slice(0, 5).map((p) => '• ' + p.libelle).join('\n'));
+      const idee = top.find(([p]) => C.CONSEILS[p]);
+      if (idee) out.push('Une idée pour « ' + nomCat(idee[0]) + ' » : ' + C.CONSEILS[idee[0]][0]);
+      out.push('Ma méthode :\n1. Repérer les gros postes (demandez « Où part mon argent ? »).\n2. Commencer par ce qui ne demande qu’un effort une seule fois : résilier un abonnement inutile, comparer une assurance ou un forfait.\n3. Fixer un plafond aux postes qui dérapent (courses, restaurant).\n4. Confirmer chaque économie faite dans « Mes économies ».');
+      const manque = etatInfos(c).filter((x) => !x.ok && !x.facultatif);
+      if (manque.length) out.push('Pour aller plus loin, il me manque : ' + manque.slice(0, 3).map((x) => x.titre.charAt(0).toLowerCase() + x.titre.slice(1)).join(' ; ') + '. Demandez « Que dois-tu savoir de moi ? » pour la liste complète.');
+      out.push('Tout le détail est dans l’onglet « Mes économies ».');
+      return out.join('\n\n');
     }
-    if (q === 'memoire') {
-      const m = S.d.memoire;
+    if (type === 'memoire') {
+      const m = d.memoire;
       return m.length ? 'Voici ce que je sais :\n' + m.map((x) => '• ' + ({ 'compte.solde': 'Solde du compte', 'epargne.disponible': 'Épargne disponible' }[x.cle] || x.cle) + ' : ' + (x.valeur && Number.isFinite(x.valeur.montant) ? E(x.valeur.montant) : JSON.stringify(x.valeur))).join('\n') + '\nVous pouvez tout voir et oublier dans « Ce que je sais de vous », plus bas.'
         : 'Je n’ai rien en mémoire sur vous, à part vos opérations enregistrées.';
     }
-    return '';
+    if (type === 'besoin_infos') {
+      const infos = etatInfos(c), manque = infos.filter((x) => !x.ok);
+      const intro = q.sujet === 'economies' ? 'Pour vous aider à faire des économies, voici ce qui compte' : 'Pour vous répondre précisément, voici ce que j’utilise';
+      return intro + ' :\n' + infos.map((x) => (x.ok ? '✓ ' : '✗ ') + x.titre + (x.ok ? '' : ' : ' + x.pourquoi + (x.exemple ? '. Dites par exemple « ' + x.exemple + ' »' : '. Le plus simple : importer un relevé (onglet Mon argent, « Importer un relevé bancaire »)'))).join('\n')
+        + '\n\n' + (manque.length ? 'Je connais ' + (infos.length - manque.length) + ' élément(s) sur ' + infos.length + '. Donnez-les dans l’ordre que vous voulez, une phrase à la fois.' : 'Je connais l’essentiel. Pensez à mettre à jour votre solde de temps en temps.')
+        + '\nJe ne demande jamais vos identifiants bancaires ni votre numéro de carte.';
+    }
+    if (type === 'depenses') {
+      const dp = depensesPeriode(q.periode);
+      if (dp.vide) return 'Je ne peux pas calculer une moyenne : ' + dp.raison + '.';
+      const tout = somme(dp.par);
+      if (!q.categorie) return 'Vous avez dépensé ' + E(tout) + ' ' + dp.libelle + '.' + (tout ? '\n' + parRacines(dp.par).slice(0, 6).map(([p, v]) => '• ' + nomCat(p) + ' : ' + E(v)).join('\n') : '') + (!d.flux.length ? '\nAucune opération enregistrée pour l’instant.' : '');
+      const total = somme(dp.par, q.categorie);
+      const sous = Object.entries(dp.par).filter(([k]) => M.dansCat(k, q.categorie) && k !== q.categorie);
+      const reg = d.recurrents.filter((x) => x.type !== 'revenu' && M.dansCat(x.categorie, q.categorie));
+      return (total ? 'Dépenses « ' + nomCat(q.categorie) + ' » ' + dp.libelle + ' : ' + E(total) + (tout ? ' (' + pct(total, tout) + ' de vos dépenses)' : '') + '.' : 'Je ne trouve aucune dépense « ' + nomCat(q.categorie) + ' » ' + dp.libelle + ' dans vos opérations enregistrées.')
+        + (sous.length > 1 ? '\n' + sous.sort((a, b) => b[1] - a[1]).map(([k, v]) => '• ' + K.nom(k, true) + ' : ' + E(v)).join('\n') : '')
+        + (reg.length ? '\nRégulier dans cette catégorie : ' + reg.map((x) => x.libelle + ' ' + E(M.mensuel(x)) + '/mois').join(', ') + '.' : '');
+    }
+    if (type === 'top') {
+      let dp = depensesPeriode(q.periode === 'mois' ? 'moyenne' : q.periode);
+      if (dp.vide) dp = depensesPeriode('mois');
+      const tout = somme(dp.par);
+      if (!tout) return 'Je n’ai pas encore de dépenses enregistrées pour le dire. Importez un relevé bancaire (onglet Mon argent) ou notez vos dépenses (« J’ai dépensé 65 € au supermarché hier »).';
+      const top = parRacines(dp.par);
+      return 'Où part votre argent ' + dp.libelle + ' (' + E(tout) + ' au total) :\n' + top.slice(0, 6).map(([p, v]) => '• ' + nomCat(p) + ' : ' + E(v) + ' (' + pct(v, tout) + ')').join('\n')
+        + (top.length > 6 ? '\n• autres : ' + E(top.slice(6).reduce((s, [, v]) => s + v, 0)) : '') + '\nDemandez par exemple « Comment dépenser moins en ' + nomCat(top[0][0]).toLowerCase() + ' ? » pour des idées.';
+    }
+    if (type === 'abonnements') {
+      const ab = d.recurrents.filter((x) => x.type === 'abonnement');
+      if (!ab.length) return 'Je ne connais aucun abonnement. Dites-les-moi un par un : « Je suis abonné à Netflix pour 13,49 € par mois », « Mon forfait mobile coûte 15 € par mois ».';
+      const tot = ab.reduce((s, x) => s + M.mensuel(x), 0), inut = ab.filter((x) => x.utilite === 'inutile');
+      return ab.length + ' abonnement(s), ' + E(tot) + ' par mois (' + E(tot * 12) + ' par an) :\n' + ab.slice().sort((a, b) => M.mensuel(b) - M.mensuel(a)).map((x) => '• ' + x.libelle + ' : ' + E(M.mensuel(x)) + '/mois' + (x.utilite === 'inutile' ? ' (marqué inutile)' : '')).join('\n')
+        + (inut.length ? '\nRésilier ceux marqués inutiles économiserait ' + E(inut.reduce((s, x) => s + M.mensuel(x), 0)) + ' par mois.' : '\nDans « Mes économies », indiquez lesquels vous servent vraiment.');
+    }
+    if (type === 'revenus') {
+      const rv = d.recurrents.filter((x) => x.type === 'revenu');
+      return (rv.length ? 'Revenus réguliers : ' + E(c.ch.revenus) + ' par mois.\n' + rv.map((x) => '• ' + x.libelle + ' (' + nomCat(x.categorie) + ') : ' + E(M.mensuel(x)) + '/mois').join('\n') : 'Je ne connais pas encore vos revenus réguliers. Dites par exemple : « Je touche 1 580 € de salaire par mois ».')
+        + '\nReçu ce mois-ci (enregistré) : ' + E(c.mois.entrees) + '.';
+    }
+    if (type === 'dettes') {
+      if (!d.dettes.length) return 'Je ne connais aucun crédit. S’il y en a, dites par exemple : « Je dois 3 000 € à Cofidis, 120 € par mois, 19,9 % ».';
+      const cap = d.dettes.reduce((s, x) => s + (x.capital || 0), 0);
+      return 'Vous devez ' + E(cap) + ' au total, ' + E(c.mens) + ' de mensualités par mois.\n' + d.dettes.map((x) => { const a = M.amortissement(x.capital, x.taux, x.mensualite); return '• ' + x.libelle + ' : ' + E(x.capital) + (a.possible && a.mois ? ', fini dans ' + a.mois + ' mois' : ''); }).join('\n')
+        + (c.revenus ? '\nTaux d’endettement : ' + String(M.tauxEndettement(c.mens, c.revenus).pourcentage).replace('.', ',') + ' %.' : '') + (d.dettes.length >= 2 ? '\nLa carte « Crédits et dettes » compare les méthodes avalanche et boule de neige.' : '');
+    }
+    if (type === 'capacite') {
+      if (!c.revenus) return 'Pour calculer ce que vous pouvez mettre de côté, il me faut vos revenus réguliers (« Je touche 1 580 € de salaire par mois »).';
+      if (!c.moy.possible) return 'Revenus connus : ' + E(c.revenus) + ' par mois ; charges et crédits : ' + E(c.ch.total + c.mens) + '. Il me manque vos dépenses courantes d’au moins un mois complet : importez le relevé du mois dernier et je calculerai votre capacité d’épargne.';
+      const ce = M.capaciteEpargne(c.revenus, c.ch.total + c.mens, c.moy.courantes);
+      if (!ce.possible) return ce.raison || 'Calcul impossible pour l’instant.';
+      return 'Capacité d’épargne estimée : ' + E(ce.mensuelle) + ' par mois (' + String(ce.pourcentage).replace('.', ',') + ' % de vos revenus).\nCalcul : revenus ' + E(c.revenus) + ' − charges et crédits ' + E(c.ch.total + c.mens) + ' − dépenses courantes moyennes ' + E(c.moy.courantes) + '.'
+        + (ce.mensuelle > 0 ? '\nAstuce : programmez un virement automatique vers un livret le jour de la paie, d’un montant un peu inférieur.' : '\nVos dépenses dépassent vos revenus : regardez « Où part mon argent ? » et l’onglet « Mes économies ».');
+    }
+    if (type === 'conseil') {
+      const p = q.categorie;
+      let dp = depensesPeriode('moyenne');
+      if (dp.vide) dp = depensesPeriode('mois');
+      const v = somme(dp.par, p);
+      const reg = d.recurrents.filter((x) => x.type !== 'revenu' && M.dansCat(x.categorie, p));
+      const conseils = C.CONSEILS[p] || [];
+      const piste = c.pistes.filter((x) => String(x.code || '').endsWith('_' + p) || reg.some((r) => r.id === x.recurrent_id));
+      return (v ? 'Vous dépensez ' + E(v) + ' ' + dp.libelle + ' en « ' + nomCat(p) + ' ».' : reg.length ? '« ' + nomCat(p) + ' » : ' + reg.map((x) => x.libelle + ' ' + E(M.mensuel(x)) + '/mois').join(', ') + '.' : 'Je n’ai pas encore de dépense « ' + nomCat(p) + ' » enregistrée.')
+        + (conseils.length ? '\nIdées :\n' + conseils.map((t) => '• ' + t).join('\n') : '\nJe n’ai pas d’idée particulière pour ce poste.')
+        + (piste.length ? '\nPiste calculée : ' + piste.map((x) => x.libelle).join(' ; ') + '.' : '')
+        + '\nDans « Mes économies », touchez « Je vais le faire » sur une idée pour la suivre.';
+    }
+    return 'Je n’ai pas de réponse chiffrée à cette question.';
   }
 
   // ---------- Exemple fictif (isolé : marqué « exemple », effaçable d'un coup) ----------
@@ -368,16 +571,21 @@
     for (let k = 0; k <= 3; k++) flux.push(
       { jour: m(k, 2), sens: 'entree', montant: 145000, categorie: 'salaire', libelle: 'Salaire (exemple)' },
       { jour: m(k, 5), sens: 'sortie', montant: 60000, categorie: 'logement', libelle: 'Loyer (exemple)' },
-      { jour: m(k, 8), sens: 'sortie', montant: 8200 + k * 700, categorie: 'courses', libelle: 'Supermarché (exemple)' },
-      { jour: m(k, 15), sens: 'sortie', montant: 6000, categorie: 'transport', libelle: 'Carburant (exemple)' },
+      { jour: m(k, 8), sens: 'sortie', montant: 8200 + k * 700, categorie: 'courses.grande_surface', libelle: 'Supermarché (exemple)' },
+      { jour: m(k, 9), sens: 'sortie', montant: 1850, categorie: 'courses.boulangerie', libelle: 'Boulangerie (exemple)' },
+      { jour: m(k, 12), sens: 'sortie', montant: 2400, categorie: 'courses.boucherie', libelle: 'Boucherie (exemple)' },
+      { jour: m(k, 15), sens: 'sortie', montant: 6000, categorie: 'transport.carburant', libelle: 'Carburant (exemple)' },
       { jour: m(k, 20), sens: 'sortie', montant: 2500, categorie: 'loisirs', libelle: 'Cinéma (exemple)' });
     await api.ajouterPlusieurs('flux', flux.filter((f) => f.jour <= j).map((f) => ({ ...f, statut: 'reel', source: 'exemple', essai: true })));
     await api.ajouterPlusieurs('recurrents', [
-      { libelle: 'Loyer (exemple)', type: 'charge', montant: 60000, jour: 5, categorie: 'logement' },
-      { libelle: 'Électricité (exemple)', type: 'charge', montant: 6500, jour: 12, categorie: 'energie' },
-      { libelle: 'Netflix (exemple)', type: 'abonnement', montant: 1349, jour: 18, categorie: 'abonnements' },
-      { libelle: 'Disney+ (exemple)', type: 'abonnement', montant: 999, jour: 22, categorie: 'abonnements' },
-      { libelle: 'Salaire (exemple)', type: 'revenu', montant: 145000, jour: 2, categorie: 'salaire' },
+      { libelle: 'Loyer (exemple)', type: 'charge', montant: 60000, jour: 5, categorie: 'logement.loyer' },
+      { libelle: 'Électricité (exemple)', type: 'charge', montant: 6500, jour: 12, categorie: 'energie.electricite' },
+      { libelle: 'Forfait mobile (exemple)', type: 'abonnement', montant: 1999, jour: 7, categorie: 'telephone_internet.mobile' },
+      { libelle: 'Box internet (exemple)', type: 'abonnement', montant: 3999, jour: 7, categorie: 'telephone_internet.internet' },
+      { libelle: 'Netflix (exemple)', type: 'abonnement', montant: 1349, jour: 18, categorie: 'abonnements.video' },
+      { libelle: 'Disney+ (exemple)', type: 'abonnement', montant: 999, jour: 22, categorie: 'abonnements.video' },
+      { libelle: 'Salaire (exemple)', type: 'revenu', montant: 145000, jour: 2, categorie: 'salaire.salaire' },
+      { libelle: 'CAF (exemple)', type: 'revenu', montant: 12000, jour: 5, categorie: 'aides.caf' },
     ].map((r) => ({ ...r, frequence: 'mensuel', source: 'exemple', essai: true })));
     await api.ajouterPlusieurs('dettes', [
       { libelle: 'Crédit conso (exemple)', capital: 300000, taux: 19.9, mensualite: 12000, prochaine: prochaineDate(10) },
@@ -419,8 +627,31 @@
       else if (a === 'exemple') { if (confirm('Ajouter des données d’exemple fictives (marquées « exemple ») ? Elles s’effacent d’un clic.')) { await chargerExemple(); await recharger(); toast('Exemple chargé.'); } }
       else if (a === 'effacerExemple') { const r = await api.effacer(null, true); await recharger(); toast(r.lignes_effacees + ' éléments d’exemple effacés.'); }
       else if (a === 'importer') {
-        const n = S.importe.nouvelles.map((o) => ({ jour: o.jour, sens: o.sens, montant: o.montant, libelle: o.libelle, categorie: o.categorie, statut: 'reel', source: 'import' }));
-        await api.ajouterPlusieurs('flux', n); S.importe = null; await recharger(); toast(n.length + ' opérations importées.');
+        const n = S.importe.operations.filter((o) => o.garder).map((o) => ({ jour: o.jour, sens: o.sens, montant: o.montant, libelle: String(o.libelle || '').slice(0, 120), categorie: o.categorie || 'autre', statut: 'reel', source: 'import' }));
+        if (!n.length) throw new Error('Aucune ligne cochée.');
+        if (confirm('Enregistrer ' + n.length + ' opérations ?')) {
+          for (let i = 0; i < n.length; i += 200) await api.ajouterPlusieurs('flux', n.slice(i, i + 200));
+          S.importe = null; await recharger(); toast(n.length + ' opérations importées.');
+        }
+      }
+      else if (a === 'impTout') { for (const o of S.importe.operations) o.garder = b.dataset.v === '1'; afficher(); }
+      else if (a === 'convertirBudget') {
+        const bu = S.d.budgets.find((x) => x.id === b.dataset.id);
+        if (bu && confirm('Créer un revenu régulier « ' + nomCat(bu.categorie) + ' » de ' + E(bu.plafond) + ' par mois, puis retirer ce plafond ?')) {
+          await api.ajouter('recurrents', { libelle: K.nom(bu.categorie, true), type: 'revenu', montant: bu.plafond, frequence: 'mensuel', jour: null, categorie: bu.categorie, source: 'manuel' });
+          await api.supprimer('budgets', bu.id); await recharger(); toast('Transformé en revenu régulier.');
+        }
+      }
+      else if (a === 'exemplePhrase') { S.onglet = 'coach'; afficher(); window.scrollTo(0, 0); const i = $('#main input[name=texte]'); if (i) { i.value = b.dataset.texte || ''; i.focus(); } }
+      else if (a === 'idee') {
+        const t = (C.CONSEILS[b.dataset.p] || [])[Number(b.dataset.i)];
+        const v = t ? prompt('« ' + t + ' »\nCombien pensez-vous économiser par mois (en €) ? Laissez vide si vous ne savez pas.', '') : null;
+        if (t && v !== null) {
+          const mt = v.trim() ? M.centimes(v) : 0;
+          if (!(mt >= 0)) throw new Error('Montant illisible.');
+          await api.ajouter('economies', { libelle: (nomCat(b.dataset.p) + ' : ' + t).slice(0, 160), montant_mensuel: mt, statut: 'acceptee', origine: ('idee_' + b.dataset.p + '_' + b.dataset.i).slice(0, 60) });
+          await recharger(); toast('Ajouté à votre suivi.');
+        }
       }
       else if (a === 'annulerImport') { S.importe = null; afficher(); }
       else if (a === 'viderOffres') { S.offres = []; afficher(); }
@@ -435,17 +666,27 @@
     if (el.dataset.a === 'utilite') {
       try { await api.modifier('recurrents', el.dataset.id, { utilite: el.value }); await recharger(); } catch (e) { toast(e.message, true); }
     }
-    if (el.dataset.a === 'csv' && el.files && el.files[0]) {
-      const f = el.files[0];
-      if (f.size > 2 * 1024 * 1024) { toast('Fichier trop gros (2 Mo au plus).', true); return; }
-      const im = M.importerCSV(await f.text());
-      if (im.ok) {
-        const cle = (o) => [o.jour, o.sens, o.montant, (o.libelle || '').toLowerCase()].join('|');
-        const deja = new Set(S.d.flux.map(cle));
-        im.nouvelles = im.operations.filter((o) => !deja.has(cle(o))).map((o) => ({ ...o, categorie: o.sens === 'entree' ? 'autre' : (D.categorie(o.libelle) || 'autre') }));
-        im.doublons = im.operations.length - im.nouvelles.length;
+    if (el.dataset.a === 'releve' && el.files && el.files[0]) {
+      if (S.occupe) return;
+      S.occupe = true;
+      try { await lireReleve(el.files[0]); } catch (e) { S.importProgres = ''; S.importe = { ok: false, raison: e.message || String(e) }; afficher(); }
+      finally { S.occupe = false; }
+      return;
+    }
+    if (S.importe && S.importe.operations && el.dataset.i !== undefined && /^imp/.test(el.dataset.a || '')) {
+      const o = S.importe.operations[Number(el.dataset.i)];
+      if (!o) return;
+      if (el.dataset.a === 'impSel') { o.garder = el.checked; afficher(); }
+      if (el.dataset.a === 'impCat') o.categorie = el.value;
+      if (el.dataset.a === 'impSens') {
+        o.sens = el.value; o.sensDeduit = false;
+        if (K.estRevenu(o.categorie) !== (o.sens === 'entree')) o.categorie = D.categorie(o.libelle, o.sens) || (o.sens === 'entree' ? 'autres_revenus' : 'autre');
+        afficher();
       }
-      S.importe = im; afficher();
+    }
+    if (el.dataset.a === 'typeRecurrent') {
+      const sel = el.form.querySelector('[data-role=catRecurrent]');
+      if (sel) sel.innerHTML = el.value === 'revenu' ? optionsCat('salaire.salaire', 'revenus') : optionsCat(el.value === 'abonnement' ? 'telephone_internet.mobile' : 'logement.loyer', 'depenses');
     }
   });
 
@@ -466,6 +707,7 @@
       }
       else if (f.dataset.f === 'budget') {
         const p = M.centimes(v.plafond); if (!(p >= 0)) throw new Error('Plafond illisible.');
+        if (!K.existe(v.categorie) || K.estRevenu(v.categorie)) throw new Error('Un plafond se fixe sur une catégorie de dépense.');
         const mois = M.moisDe(auj()) + '-01';
         const ex = S.d.budgets.find((b) => b.mois === mois && b.categorie === v.categorie);
         if (ex) await api.modifier('budgets', ex.id, { plafond: p }); else await api.ajouter('budgets', { mois, categorie: v.categorie, plafond: p });
@@ -473,9 +715,26 @@
       }
       else if (f.dataset.f === 'flux') {
         const m = M.centimes(v.montant); if (!(m > 0)) throw new Error('Montant illisible.');
+        if (!K.existe(v.categorie) || K.estRevenu(v.categorie) !== (v.sens === 'entree')) throw new Error(v.sens === 'entree' ? 'Pour une rentrée, choisissez une catégorie de revenu (Salaire, Aides…).' : 'Pour une dépense, choisissez une catégorie de dépense.');
         if (v.jour > auj()) throw new Error('La date est dans le futur.');
         await api.ajouter('flux', { sens: v.sens, montant: m, jour: v.jour, categorie: v.categorie, libelle: String(v.libelle || '').slice(0, 120), statut: v.statut === 'estime' ? 'estime' : 'reel', source: 'manuel' });
         await recharger(); toast('Opération ajoutée.');
+      }
+      else if (f.dataset.f === 'recurrent') {
+        const m = M.centimes(v.montant); if (!(m > 0)) throw new Error('Montant illisible.');
+        if (!['revenu', 'charge', 'abonnement'].includes(v.type) || !['mensuel', 'hebdomadaire', 'trimestriel', 'annuel'].includes(v.frequence)) throw new Error('Choix invalide.');
+        if (!K.existe(v.categorie) || K.estRevenu(v.categorie) !== (v.type === 'revenu')) throw new Error(v.type === 'revenu' ? 'Choisissez une catégorie de revenu.' : 'Choisissez une catégorie de dépense.');
+        const jour = String(v.jour || '').trim() ? parseInt(v.jour, 10) : null;
+        if (jour !== null && !(jour >= 1 && jour <= 31)) throw new Error('Le jour doit être entre 1 et 31.');
+        const libelle = (String(v.libelle || '').trim() || K.nom(v.categorie, true)).slice(0, 120);
+        await api.ajouter('recurrents', { libelle, type: v.type, montant: m, frequence: v.frequence, jour, categorie: v.categorie, source: 'manuel' });
+        await recharger(); toast('« ' + libelle + ' » ajouté.');
+      }
+      else if (f.dataset.f === 'economie') {
+        const m = M.centimes(v.montant); if (!(m >= 0)) throw new Error('Montant illisible.');
+        const realisee = v.statut === 'realisee';
+        await api.ajouter('economies', { libelle: String(v.libelle).trim().slice(0, 160), montant_mensuel: m, statut: realisee ? 'realisee' : 'acceptee', constatee_le: realisee ? auj() : null, origine: 'perso' });
+        await recharger(); toast('Économie ajoutée.');
       }
       else if (f.dataset.f === 'strategie') { S.budgetDettes = v.budget; afficher(); }
       else if (f.dataset.f === 'offre') {

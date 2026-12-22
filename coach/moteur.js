@@ -64,16 +64,24 @@
     return out;
   }
 
+  // ---------- Catégories ----------
+  // « courses.boucherie » appartient à « courses » : les règles (charges fixes, indispensables, plafonds) jouent sur le parent.
+  const racineCat = (c) => String(c || 'autre').split('.')[0];
+  const dansCat = (c, cible) => { c = String(c || 'autre'); return c === cible || c.startsWith(cible + '.'); };
+
   // ---------- Mois ----------
   function resumeMois(flux, mois) {
-    const r = { mois, entrees: 0, sorties: 0, entreesEstimees: 0, sortiesPrevues: 0, parCategorie: {}, nb: 0, sources: [] };
+    const r = { mois, entrees: 0, sorties: 0, entreesEstimees: 0, sortiesPrevues: 0, parCategorie: {}, parRacine: {}, nb: 0, sources: [] };
     for (const f of flux || []) {
       if (moisDe(f.jour) !== mois) continue;
       if (f.statut === 'estime') { if (f.sens === 'entree') r.entreesEstimees += f.montant; continue; }
       if (f.statut === 'prevu') { if (f.sens === 'sortie') r.sortiesPrevues += f.montant; continue; }
       r.nb++; r.sources.push(f.id);
       if (f.sens === 'entree') r.entrees += f.montant;
-      else { r.sorties += f.montant; r.parCategorie[f.categorie || 'autre'] = (r.parCategorie[f.categorie || 'autre'] || 0) + f.montant; }
+      else {
+        r.sorties += f.montant; r.parCategorie[f.categorie || 'autre'] = (r.parCategorie[f.categorie || 'autre'] || 0) + f.montant;
+        const p = racineCat(f.categorie); r.parRacine[p] = (r.parRacine[p] || 0) + f.montant;
+      }
     }
     r.solde = r.entrees - r.sorties;  // seulement le RÉEL : une estimation n'est jamais un revenu encaissé
     return r;
@@ -94,7 +102,7 @@
     const sens = r.type === 'revenu' ? 'entree' : 'sortie';
     const lib = String(r.libelle || '').toLowerCase().replace(/\s*\(.*\)\s*$/, '');
     return (flux || []).some((f) => f.statut !== 'estime' && f.statut !== 'prevu' && f.sens === sens && moisDe(f.jour) === mois &&
-      ((f.montant === r.montant && (!r.categorie || f.categorie === r.categorie)) || (lib.length >= 3 && String(f.libelle || '').toLowerCase().includes(lib))));
+      ((f.montant === r.montant && (!r.categorie || racineCat(f.categorie) === racineCat(r.categorie))) || (lib.length >= 3 && String(f.libelle || '').toLowerCase().includes(lib))));
   }
   // Reste disponible du mois = argent réellement reçu − dépenses réelles − charges régulières pas encore enregistrées
   // (à venir, ou passées sans paiement retrouvé). Un revenu attendu n'est JAMAIS compté comme reçu.
@@ -129,6 +137,7 @@
 
   // Moyenne mensuelle des dépenses courantes (hors charges fixes) sur les derniers mois COMPLETS (3 au plus).
   const FIXES = ['logement', 'energie', 'telephone_internet', 'assurance', 'abonnements', 'credit', 'impots', 'banque'];
+  const INDISPENSABLES = ['courses', 'sante', 'transport', 'enfants', 'animaux'];
   function moyennesMensuelles(flux, aujourdhui, nbMois = 3) {
     const mois = [];
     const [y, m] = moisDe(aujourdhui).split('-').map(Number);
@@ -138,9 +147,9 @@
     let courantes = 0, indispensables = 0, entrees = 0;
     for (const mm of avecDonnees) {
       const r = resumeMois(flux, mm); entrees += r.entrees;
-      for (const [c, v] of Object.entries(r.parCategorie)) {
-        if (!FIXES.includes(c)) courantes += v;
-        if (['courses', 'sante', 'transport', 'enfants'].includes(c)) indispensables += v;
+      for (const [c, v] of Object.entries(r.parRacine)) {
+        if (!FIXES.includes(c) && c !== 'epargne') courantes += v;
+        if (INDISPENSABLES.includes(c)) indispensables += v;
       }
     }
     const n = avecDonnees.length;
@@ -149,13 +158,13 @@
   }
 
   // ---------- Budgets ----------
-  const BESOINS = ['logement', 'energie', 'courses', 'transport', 'sante', 'assurance', 'telephone_internet', 'credit', 'impots', 'enfants', 'banque'];
-  const ENVIES = ['loisirs', 'restaurant', 'shopping', 'abonnements', 'voyages', 'cadeaux', 'autre'];
+  const BESOINS = ['logement', 'energie', 'courses', 'transport', 'sante', 'assurance', 'telephone_internet', 'credit', 'impots', 'enfants', 'animaux', 'banque'];
+  const ENVIES = ['loisirs', 'restaurant', 'shopping', 'abonnements', 'voyages', 'cadeaux', 'habitudes', 'autre'];
   function budget503020(revenuMensuel, depensesParCategorie, epargneMensuelle) {
     if (!(revenuMensuel > 0)) return { possible: false, raison: 'Revenu mensuel inconnu : impossible de répartir.' };
     const cible = { besoins: entier(revenuMensuel * 0.5), envies: entier(revenuMensuel * 0.3), epargne: revenuMensuel - entier(revenuMensuel * 0.5) - entier(revenuMensuel * 0.3) };
     const reel = { besoins: 0, envies: 0, epargne: epargneMensuelle || 0 };
-    for (const [c, v] of Object.entries(depensesParCategorie || {})) { if (BESOINS.includes(c)) reel.besoins += v; else reel.envies += v; }
+    for (const [c, v] of Object.entries(depensesParCategorie || {})) { const p = racineCat(c); if (BESOINS.includes(p)) reel.besoins += v; else if (p === 'epargne') reel.epargne += v; else reel.envies += v; }
     const ecart = { besoins: reel.besoins - cible.besoins, envies: reel.envies - cible.envies, epargne: reel.epargne - cible.epargne };
     const adaptation = reel.besoins > cible.besoins
       ? 'Vos dépenses indispensables dépassent la moitié du revenu : la règle 50/30/20 sert ici de repère, pas d’objectif immédiat.'
@@ -170,7 +179,7 @@
   function suiviBudget(budgets, flux, mois) {
     const m = resumeMois(flux, mois);
     return (budgets || []).filter((b) => moisDe(b.mois) === mois).map((b) => {
-      const depense = m.parCategorie[b.categorie] || 0;
+      const depense = Object.entries(m.parCategorie).filter(([c]) => dansCat(c, b.categorie)).reduce((s, [, v]) => s + v, 0);
       return { categorie: b.categorie, plafond: b.plafond, depense, reste: b.plafond - depense, depasse: depense > b.plafond,
         pourcentage: b.plafond > 0 ? Math.round((depense * 100) / b.plafond) : null };
     });
@@ -312,7 +321,7 @@
       if (tri[i].montant === tri[j].montant && (tri[i].libelle || '').toLowerCase() === (tri[j].libelle || '').toLowerCase() && tri[i].libelle)
         out.push({ type: 'doublon', flux: tri[j].id, libelle: tri[j].libelle, montant: tri[j].montant, message: 'Deux opérations identiques « ' + tri[j].libelle + ' » de ' + euros(tri[j].montant) + ' à quelques jours d’écart : prélèvement en double ?' });
     // 3. Frais bancaires.
-    const frais = sorties.filter((f) => f.categorie === 'banque' && moisDe(f.jour) === mois).reduce((s, f) => s + f.montant, 0);
+    const frais = sorties.filter((f) => racineCat(f.categorie) === 'banque' && moisDe(f.jour) === mois).reduce((s, f) => s + f.montant, 0);
     if (frais > 0) out.push({ type: 'frais_bancaires', montant: frais, message: euros(frais) + ' de frais bancaires ce mois-ci. Certains peuvent être contestés ou évités.' });
     return out;
   }
@@ -329,9 +338,34 @@
     for (const a of abos.filter((x) => x.utilite === 'inutile')) out.push({ code: 'inutile_' + a.id, libelle: 'Résilier « ' + a.libelle + ' » (vous l’avez indiqué comme inutile)', montant_mensuel: mensuel(a), statut: 'potentielle', recurrent_id: a.id });
     for (const a of abos.filter((x) => x.utilite === 'inconnue' || x.utilite === 'a_verifier')) out.push({ code: 'verifier_' + a.id, libelle: 'Vérifier si « ' + a.libelle + ' » vous sert encore', montant_mensuel: mensuel(a), statut: 'potentielle', recurrent_id: a.id, aVerifier: 'Quand l’avez-vous utilisé pour la dernière fois ?' });
     const an = ajouterJours(aujourdhui, -365);
-    const frais = (flux || []).filter((f) => f.sens === 'sortie' && f.categorie === 'banque' && f.jour >= an).reduce((s, f) => s + f.montant, 0);
+    const frais = (flux || []).filter((f) => f.sens === 'sortie' && racineCat(f.categorie) === 'banque' && f.jour >= an).reduce((s, f) => s + f.montant, 0);
     if (frais >= 2400) out.push({ code: 'frais_bancaires', libelle: euros(frais) + ' de frais bancaires sur un an : comparer avec une offre de banque moins chère', montant_mensuel: entier(frais / 12), statut: 'potentielle', aVerifier: 'Quels services utilisez-vous vraiment ?' });
+    // Dépenses « plaisir » fréquentes : gain SI la personne réduisait de moitié (hypothèse affichée, jamais un fait).
+    const moy = moyennesParCategorie(flux, aujourdhui);
+    for (const [cat, lib] of POSTES_REDUCTIBLES) {
+      const v = Object.entries(moy.parCategorie).filter(([c]) => dansCat(c, cat)).reduce((s, [, x]) => s + x, 0);
+      if (v >= 2000) out.push({ code: 'reduire_' + cat, libelle: lib + ' : ' + euros(v) + ' par mois en moyenne. Réduire de moitié', montant_mensuel: entier(v / 2), statut: 'potentielle',
+        aVerifier: 'Calcul : moitié de votre moyenne des ' + moy.nbMois + ' derniers mois. À vous de juger si c’est réaliste.' });
+    }
+    // Contrats à comparer : le gain n'est pas connu tant qu'une offre n'a pas été relevée (comparateur).
+    for (const r of (recurrents || []).filter((x) => x.actif !== false && x.type !== 'revenu' && CONTRATS.includes(racineCat(x.categorie)) && mensuel(x) >= 1000))
+      out.push({ code: 'comparer_' + (r.id || r.libelle), libelle: 'Comparer votre contrat « ' + r.libelle + ' » (' + euros(mensuel(r)) + ' par mois) avec d’autres offres', montant_mensuel: 0, statut: 'potentielle', recurrent_id: r.id,
+        aVerifier: 'Gain inconnu : relevez une offre concurrente dans « Comparer des offres » ci-dessous.' });
     return out;
+  }
+  const POSTES_REDUCTIBLES = [['restaurant.livraison', 'Livraison de repas'], ['restaurant.fast_food', 'Restauration rapide'], ['restaurant.cafe_bar', 'Cafés et bars'],
+    ['habitudes.tabac', 'Tabac'], ['habitudes.jeux_argent', 'Jeux d’argent'], ['habitudes.alcool', 'Alcool'], ['shopping.en_ligne', 'Achats en ligne'], ['transport.taxi', 'Taxis et VTC']];
+  const CONTRATS = ['energie', 'assurance', 'telephone_internet', 'banque'];
+  // Moyenne mensuelle par catégorie détaillée sur les derniers mois complets (3 au plus).
+  function moyennesParCategorie(flux, aujourdhui, nbMois = 3) {
+    const [y, m] = moisDe(aujourdhui).split('-').map(Number);
+    const mois = [];
+    for (let k = 1; k <= nbMois; k++) mois.push(iso(new Date(y, m - 1 - k, 1)).slice(0, 7));
+    const avec = mois.filter((mm) => (flux || []).some((f) => moisDe(f.jour) === mm && f.statut !== 'prevu' && f.statut !== 'estime'));
+    const parCategorie = {};
+    for (const mm of avec) for (const [c, v] of Object.entries(resumeMois(flux, mm).parCategorie)) parCategorie[c] = (parCategorie[c] || 0) + v;
+    for (const c of Object.keys(parCategorie)) parCategorie[c] = entier(parCategorie[c] / (avec.length || 1));
+    return { nbMois: avec.length, parCategorie };
   }
   // Trois niveaux distincts, jamais mélangés.
   function bilanEconomies(economies) {
@@ -412,6 +446,6 @@
 
   const API = { euros, centimes, iso, ajouterJours, moisDe, mensuel, echeances, resumeMois, chargesMensuelles, resteDisponible, retrouvee, moyennesMensuelles, FIXES, BESOINS, ENVIES,
     budget503020, budgetBaseZero, suiviBudget, prevision, amortissement, strategiesDettes, tauxEndettement, capaciteEpargne, planProjet, precaution,
-    anomalies, pistesEconomies, bilanEconomies, comparerOffres, sante, importerCSV };
+    anomalies, pistesEconomies, bilanEconomies, comparerOffres, sante, importerCSV, racineCat, dansCat, moyennesParCategorie, INDISPENSABLES };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else racine.MCMoteur = API;
 })(typeof self !== 'undefined' ? self : this);

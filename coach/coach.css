@@ -51,4 +51,17 @@ details>summary{cursor:pointer;font-weight:600;padding:4px 0}
 #toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--carte2);border:1px solid var(--ligne);border-radius:12px;padding:10px 14px;max-width:92vw;display:none;z-index:9}
 #toast.on{display:block}#toast.ko{border-color:var(--ko)}
 .courbe{width:100%;height:120px;display:block}
+.alerte{border:1px solid var(--att);background:rgba(230,180,60,.08);border-radius:10px;padding:10px 12px;margin:10px 0;font-size:14px}
+.fichier{display:inline-block;position:relative;overflow:hidden;margin:6px 0}
+.fichier input[type=file]{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.lignes.import{max-height:60vh;overflow-y:auto;margin-top:8px}
+.lignes.import li{align-items:flex-start}
+.lignes.import input[type=checkbox]{width:22px;height:22px;margin-top:2px;flex:none}
+.lignes.import li.ecarte{opacity:.45}
+.choix{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.choix select{width:auto;max-width:100%;padding:6px 8px;font-size:14px}
+.lignes li.groupe{border-top:1px solid var(--ligne);padding-bottom:2px}
+.retrait{display:block;padding-left:14px;border-left:2px solid var(--ligne)}
+.etapes{padding-left:22px;margin:8px 0}.etapes li{margin:6px 0}
+optgroup{font-weight:700}
 @media print{.haut,.onglets,.rangee,.saisie,.suggestions,button{display:none!important}body{background:#fff;color:#000}.carte{border-color:#999;background:#fff}}

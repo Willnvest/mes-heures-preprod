@@ -5,41 +5,47 @@
 // Un adaptateur de modèle de langage pourra être branché plus tard (interface `comprendre`), désactivé ici.
 (function (racine) {
   'use strict';
-  const M = typeof module !== 'undefined' && module.exports ? require('./moteur.js') : racine.MCMoteur;
+  const enNode = typeof module !== 'undefined' && module.exports;
+  const M = enNode ? require('./moteur.js') : racine.MCMoteur;
+  const K = enNode ? require('./categories.js') : racine.MCCategories;
+  const C = enNode ? require('./connaissances.js') : racine.MCConnaissances;
 
   const sansAccents = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, ' ');
 
-  // ---------- Catégories ----------
-  const CATEGORIES = {
-    courses: ['supermarche', 'supermarché', 'courses', 'carrefour', 'leclerc', 'auchan', 'lidl', 'aldi', 'intermarche', 'super u', 'casino', 'monoprix', 'franprix', 'epicerie', 'boulangerie', 'marche'],
-    restaurant: ['restaurant', 'resto', 'mcdo', 'mcdonald', 'burger', 'kebab', 'pizza', 'sushi', 'cafe', 'bar', 'uber eats', 'deliveroo'],
-    transport: ['essence', 'carburant', 'gasoil', 'diesel', 'plein', 'peage', 'parking', 'train', 'sncf', 'bus', 'metro', 'navigo', 'taxi', 'uber', 'garage', 'pneu', 'vidange'],
-    logement: ['loyer', 'charges de copro', 'syndic', 'credit immobilier'],
-    energie: ['electricite', 'edf', 'engie', 'gaz', 'eau', 'totalenergies'],
-    telephone_internet: ['telephone', 'forfait', 'internet', 'box', 'free', 'orange', 'sfr', 'bouygues', 'sosh', 'red'],
-    sante: ['pharmacie', 'medecin', 'docteur', 'dentiste', 'mutuelle', 'opticien', 'kine'],
-    assurance: ['assurance', 'maif', 'macif', 'axa', 'matmut', 'allianz', 'groupama'],
-    loisirs: ['cinema', 'concert', 'sport', 'salle de sport', 'jeu', 'jeux', 'livre', 'sortie', 'musee'],
-    shopping: ['vetement', 'vetements', 'chaussures', 'amazon', 'zara', 'h&m', 'decathlon', 'fnac', 'darty', 'ikea'],
-    abonnements: ['netflix', 'spotify', 'deezer', 'disney', 'prime', 'canal', 'icloud', 'youtube', 'abonnement'],
-    enfants: ['creche', 'nounou', 'ecole', 'cantine', 'couches'],
-    cadeaux: ['cadeau', 'cadeaux', 'anniversaire', 'noel'],
-    banque: ['frais bancaires', 'agios', 'commission', 'cotisation carte'],
-    impots: ['impot', 'impots', 'taxe', 'amende'],
-    voyages: ['hotel', 'avion', 'vacances', 'airbnb', 'location'],
-  };
-  const NOMS = { courses: 'Courses', restaurant: 'Restaurant', transport: 'Transport', logement: 'Logement', energie: 'Énergie', telephone_internet: 'Téléphone et internet',
-    sante: 'Santé', assurance: 'Assurance', loisirs: 'Loisirs', shopping: 'Shopping', abonnements: 'Abonnements', enfants: 'Enfants', cadeaux: 'Cadeaux', banque: 'Banque',
-    impots: 'Impôts', voyages: 'Voyages', salaire: 'Salaire', aides: 'Aides', autre: 'Autre' };
-  function categorie(texte) {
-    const t = ' ' + sansAccents(texte) + ' ';
-    let meilleur = null, long = 0;
-    for (const [c, mots] of Object.entries(CATEGORIES)) for (const m of mots) {
-      const mm = sansAccents(m);
-      if (new RegExp('[^a-z]' + mm.replace(/[.*+?^${}()|[\]\\&]/g, '\\$&') + 's?[^a-z]').test(t) && mm.length > long) { meilleur = c; long = mm.length; }
+  // ---------- Fautes de frappe ----------
+  // Un mot proche (une lettre de différence, deux pour les mots longs) d'un mot connu est corrigé.
+  const VOCABULAIRE = ['economie', 'economies', 'economiser', 'depense', 'depenses', 'depenser', 'depensee', 'abonnement', 'abonnements', 'combien', 'epargne', 'epargner',
+    'decouvert', 'salaire', 'credit', 'credits', 'courses', 'budget', 'prevision', 'situation', 'conseil', 'conseils', 'dettes', 'rembourser', 'assurance', 'electricite',
+    'essence', 'restaurant', 'supermarche', 'argent', 'mensuel', 'facture', 'factures', 'loyer', 'impots', 'banque', 'releve', 'importer', 'savoir', 'besoin', 'comment',
+    'pourquoi', 'aider', 'aide', 'plafond', 'objectif', 'projet', 'vacances', 'mutuelle', 'internet', 'telephone', 'forfait', 'carburant', 'charges', 'revenus', 'aides', 'explique',
+    'difference', 'reduire', 'diminuer', 'baisser', 'rembourse', 'mensualite', 'interets', 'resilier', 'resiliation', 'anniversaire', 'pharmacie', 'boulangerie'];
+  function distance(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let prec = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i]; let mini = i;
+      for (let j = 1; j <= b.length; j++) { cur[j] = Math.min(prec[j] + 1, cur[j - 1] + 1, prec[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); mini = Math.min(mini, cur[j]); }
+      if (mini > max) return max + 1;
+      prec = cur;
     }
-    return meilleur;
+    return prec[b.length];
   }
+  function corrige(t) {
+    return t.split(/(\s+)/).map((w) => {
+      if (w.length < 5 || /\d/.test(w) || VOCABULAIRE.includes(w)) return w;
+      const max = w.length >= 8 ? 2 : 1;
+      let best = null, bd = max + 1;
+      for (const v of VOCABULAIRE) { const d = distance(w, v, max); if (d < bd) { bd = d; best = v; } }
+      return best && bd <= max ? best : w;
+    }).join('');
+  }
+
+  // ---------- Catégories ----------
+  // Renvoie « parent » ou « parent.sous » (voir categories.js). sens : 'sortie' (par défaut) ou 'entree'.
+  const categorie = (texte, sens) => K.reconnaitre(texte, sens || 'sortie') || K.reconnaitre(corrige(sansAccents(texte)), sens || 'sortie');
+  const NOMS = {};
+  for (const e of K.liste()) if (!e.niveau) NOMS[e.cle] = e.nom;
+  const nomCat = (c) => K.nom(c);
 
   // ---------- Montant ----------
   // Accepte « 65 € », « 65 euros », « 65,50 », « 1 234,56 € », « 12.5 € ». Plusieurs montants → ambigu.
@@ -108,9 +114,16 @@
   const dateLisible = (iso) => { const [y, m, j] = iso.split('-').map(Number); return j + ' ' + MOIS[m - 1].replace('fevrier', 'février').replace('aout', 'août').replace('decembre', 'décembre') + ' ' + y; };
 
   // ---------- Intentions ----------
+  const QUESTION = /\?|^(combien|comment|pourquoi|quel|quelle|quels|quelles|est ce|ou |que |qu est|quoi|dois je|puis je|peux tu|pourrais tu|explique|c est quoi|sais tu|tu peux)/;
+  // Texte prêt pour les règles : minuscules sans accents, tirets et guillemets en espaces, fautes corrigées.
+  const normaliser = (texte) => corrige(sansAccents(texte).replace(/[-–—«»"()]/g, ' ').trim().replace(/\s+/g, ' '));
   function intention(texte) {
-    const t = sansAccents(texte).trim();
+    const t = normaliser(texte);
     if (!t) return 'vide';
+    // Une phrase avec un montant qui n'est pas une question sert à noter quelque chose : pas de question ici.
+    const aMontant = montant(texte).etat === 'ok';
+    const q = aMontant && !QUESTION.test(t) ? null : question(t);
+    if (q && q.type !== 'faq') return q.type;
     if (/^(oui|ok|d accord|c est bon|je confirme|confirme|valide|exact|parfait|yes)\b/.test(t)) return 'oui';
     if (/^(non|annule|annuler|stop|laisse tomber|pas du tout)\b/.test(t)) return 'non';
     if (/oublie|efface (ce|ma|la) (que|memoire)|supprime (ce que|ma memoire)/.test(t)) return 'oublier';
@@ -122,6 +135,9 @@
     if (/(decouvert|fin du mois|prevision|vais je|est ce que je vais|ca passe)/.test(t)) return 'prevision';
     if (/(sante|comment je m en sors|bilan|ma situation|diagnostic)/.test(t)) return 'sante';
     if (/(economi|reduire|depenser moins|ou couper|faire des economies)/.test(t)) return 'economies';
+    if (/^(bonjour|salut|hello|coucou|bonsoir|hey|yo)\b/.test(t)) return 'salutation';
+    if (/^(merci|super|genial|top|cool|parfait|bravo)\b/.test(t)) return 'merci';
+    if (q) return 'faq';  // définition demandée (après les questions sur vos chiffres, avant la saisie)
     if (/(je dois|credit|pret|dette|emprunt|rembourse)/.test(t) && !/(j ai (paye|depense))/.test(t)) return 'dette';
     if (/(je veux|objectif|mettre de cote|economiser pour|projet)/.test(t)) return 'objectif';
     if (/(chaque mois|tous les mois|par mois|mensuel|abonne|abonnement|prelevement|par an|chaque annee|par semaine|chaque semaine)/.test(t)) return 'recurrent';
@@ -130,10 +146,51 @@
     return 'inconnue';
   }
 
+  // ---------- Questions (aucune écriture : on répond) ----------
+  // Renvoie { type, ... } ou null. Les questions qui demandent des chiffres sont transmises à l'interface
+  // (qui calcule avec le moteur) ; les autres ont une réponse écrite dans connaissances.js.
+  function periodeDe(t) {
+    if (/mois dernier|mois precedent/.test(t)) return 'mois_dernier';
+    if (/cette annee|depuis janvier|sur l annee|cette annee ci/.test(t)) return 'annee';
+    if (/par mois|en moyenne|chaque mois|mensuellement/.test(t)) return 'moyenne';
+    return 'mois';
+  }
+  function question(t) {
+    if (/(qui es tu|tu es qui|t es qui|es tu (une|un) (ia|intelligence|robot|humain)|tu es (une|un) (ia|robot))/.test(t)) return { type: 'quiestu' };
+    if (/(que doi[st]? tu savoir|savoir (de|sur) moi|ce que tu dois savoir|qu est ce que tu dois savoir|de quoi (as|aurais) tu besoin|qu est ce qu il te faut|que te faut il|que dois je te dire|quelles? (infos|informations)|que veux tu savoir|qu as tu besoin|tu as besoin de quoi|il te manque quoi|qu est ce qui te manque)/.test(t)) return { type: 'besoin_infos' };
+    if (/(comment|ou) .*(importer|ajouter|envoyer|charger|scanner|photographier).*(releve|fichier|pdf|photo|document|banque)|importer (un|mon) releve/.test(t)) return { type: 'tuto', sujet: 'import' };
+    if (/(comment|a quoi) .*(marche|fonctionne|sert|utiliser).*(mes economies|onglet economies|economies)|explique.*(mes economies|onglet)/.test(t)) return { type: 'tuto', sujet: 'economies' };
+    if (/(comment|ou) .*(plafond|budget par categorie|limiter mes depenses)/.test(t)) return { type: 'tuto', sujet: 'plafond' };
+    if (/(ou part|ou passe|ou va) (mon|l|tout mon) argent|plus gros(ses)? (depenses|postes)|depense le plus|mes (gros|principaux) postes|repartition de mes depenses|sur quoi je depense/.test(t)) return { type: 'top', periode: periodeDe(t) };
+    if (/(mes abonnements|combien .*abonnements|quels? .*abonnements|liste .*abonnements)/.test(t) && !/(netflix|spotify|deezer|disney)/.test(t) && !/\d/.test(t)) return { type: 'abonnements' };
+    if (/(combien (je gagne|je touche|j ai de revenus|me rapporte)|mes revenus|quels? sont mes revenus)/.test(t) && !/\d/.test(t)) return { type: 'revenus' };
+    if (/(combien (je dois|j ai de (dettes|credits))|mes (dettes|credits)|total de mes (dettes|credits)|quand (aurai je|vais je) fini de rembourser)/.test(t) && !/\d+\s*(€|euro)/.test(t)) return { type: 'dettes' };
+    if (/(combien (je peux|puis je|pourrais je) (epargner|mettre de cote|economiser)|capacite d epargne)/.test(t)) return { type: 'capacite' };
+    // « combien j'ai dépensé en courses le mois dernier », « combien je dépense en essence par mois »
+    const dc = t.match(/(combien|total|montant)\b.*\b(depense|depenses|depensee|claque|mis|paye|coute|coutent|coute|sorti)\b(.*)$/);
+    if (dc) {
+      const reste = dc[3] || '';
+      const cat = K.reconnaitre(reste, 'sortie') || K.parNom(reste.replace(/^.*\b(en|pour|au|aux|a la|chez|de|d|dans)\s+/, '').replace(/\b(ce mois.*|le mois.*|cette annee.*|par mois.*|en moyenne.*)$/, ''), 'sortie');
+      return { type: 'depenses', categorie: cat, periode: periodeDe(t) };
+    }
+    // Conseils pour dépenser moins sur un poste
+    if (/(comment|astuce|astuces|conseil|conseils|idee|idees|aide moi|que faire|peux tu m aider).*(economis|reduire|diminuer|depenser moins|payer moins|baisser|faire baisser|moins cher)/.test(t) || /(economis|reduire|diminuer|baisser|payer moins).*(sur|en|pour|de|d|mes|mon|ma)\s/.test(t)) {
+      const cat = K.reconnaitre(t, 'sortie');
+      if (cat) return { type: 'conseil', categorie: K.parent(cat) };
+    }
+    if (/(economi|depenser moins|mettre de cote|ou couper)/.test(t) && !/(epargne de precaution|livret)/.test(t)) return { type: 'economies' };
+    // Définitions et explications
+    if (QUESTION.test(t) || /^(explique|definition|definis|parle moi)/.test(t)) {
+      const f = C.chercher(t);
+      if (f && f.score >= 2) return { type: 'faq', cle: f.cle };
+    }
+    return null;
+  }
+
   // ---------- Libellé ----------
   function libelle(texte) {
     const t = String(texte).trim();
-    const m = t.match(/(?:^|\s)(?:au|a la|à la|aux|à|chez|pour|en|d['’]|de)\s+(?!\d)([^,.;!?]{2,60}?)(?=\s+(?:hier|aujourd|avant-hier|ce |le \d|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|\d)|[,.;!?]|$)/i);
+    const m = t.match(/(?:^|\s)(?:au|a la|à la|aux|à|chez|pour|en|d['’]|de)\s+(?!\d)([^,.;!?]{2,60}?)(?=\s+(?:hier|aujourd|avant-hier|ce |le \d|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|par (?:mois|semaine|an|trimestre)|chaque|tous les|\d)|[,.;!?]|$)/i);
     if (m) return m[1].replace(/\s+/g, ' ').replace(/^(l['’]|le |la |les )/i, '').trim().replace(/^./, (c) => c.toUpperCase()).slice(0, 120);
     return '';
   }
@@ -149,7 +206,7 @@
 
   // ---------- Conversation ----------
   // etat : { attente: null | { action, manque, question } }.  Renvoie { reponse, proposition?, action?, etat }.
-  function creer() { return { attente: null }; }
+  function creer() { return { attente: null, sujet: null }; }
 
   function repondre(etat, texte, contexte) {
     const auj = (contexte && contexte.aujourdhui) || M.iso(new Date());
@@ -176,8 +233,20 @@
       case 'vide': return { reponse: 'Je vous écoute.', etat };
       case 'oui': case 'non': return { reponse: 'Il n’y a rien en attente. Dites-moi par exemple : « J’ai dépensé 65 € au supermarché hier ».', etat };
       case 'aide': return { reponse: AIDE, etat };
-      case 'reste': case 'prevision': case 'sante': case 'economies': case 'memoire':
-        return { reponse: null, demande: it, etat };
+      case 'reste': case 'prevision': case 'sante': case 'memoire':
+        return { reponse: null, demande: it, etat: { attente: null, sujet: it } };
+      case 'economies': return { reponse: null, demande: 'economies', etat: { attente: null, sujet: 'economies' } };
+      case 'salutation': return { reponse: 'Bonjour ! Dites-moi une dépense, une rentrée d’argent, ou posez une question (« Où part mon argent ? », « Comment payer moins d’électricité ? »).', etat };
+      case 'merci': return { reponse: 'Avec plaisir. Je reste là si vous avez une autre question.', etat };
+      case 'quiestu': return { reponse: C.QUI, etat };
+      case 'besoin_infos': return { reponse: null, demande: { type: 'besoin_infos', sujet: etat.sujet || null }, etat };
+      case 'tuto': { const q = question(normaliser(texte)); return { reponse: C.TUTO[q.sujet], etat: { attente: null, sujet: q.sujet === 'economies' ? 'economies' : etat.sujet } }; }
+      case 'faq': { const q = question(normaliser(texte)); return { reponse: C.FAQ[q.cle].texte, etat: { attente: null, sujet: 'faq' } }; }
+      case 'conseil': { const q = question(normaliser(texte)); return { reponse: null, demande: { type: 'conseil', categorie: q.categorie }, etat: { attente: null, sujet: 'economies' } }; }
+      case 'top': case 'abonnements': case 'revenus': case 'dettes': case 'capacite': case 'depenses': {
+        const q = question(normaliser(texte));
+        return { reponse: null, demande: q, etat: { attente: null, sujet: q.type } };
+      }
       case 'oublier': return { reponse: 'Pour effacer un élément de ma mémoire, ouvrez « Ce que je sais de vous » et touchez « Oublier » à côté de l’élément. Pour tout effacer : Réglages du coach → « Effacer mes données ».', demande: 'memoire', etat };
       case 'depense': case 'revenu': return proposer(analyserFlux(texte, it === 'revenu' ? 'entree' : 'sortie', auj), auj);
       case 'recurrent': return proposer(analyserRecurrent(texte), auj);
@@ -189,22 +258,29 @@
       }
       case 'dette': return proposer(analyserDette(texte), auj);
       case 'objectif': return proposer(analyserObjectif(texte, auj), auj);
-      default: return { reponse: 'Je n’ai pas compris. Exemples : « J’ai dépensé 65 € au supermarché hier », « Mon loyer est de 600 € par mois », « Combien il me reste ? ». Tapez « aide » pour tout voir.', etat };
+      default: {
+        // Dernière chance : un sujet proche dans les explications.
+        const f = C.chercher(corrige(sansAccents(texte)));
+        if (f && f.score >= 1) return { reponse: 'Si votre question porte sur « ' + C.FAQ[f.cle].titre + ' » :\n' + C.FAQ[f.cle].texte, etat: { attente: null, sujet: f.cle } };
+        return { reponse: 'Je n’ai pas compris cette phrase. Je fonctionne avec des règles, pas avec une intelligence artificielle : je comprends les dépenses, les rentrées, les questions sur votre budget et les explications courantes. Exemples :\n• « J’ai dépensé 12 € à la boulangerie »\n• « Combien j’ai dépensé en courses ce mois-ci ? »\n• « Où part mon argent ? »\n• « Comment payer moins d’électricité ? »\n• « C’est quoi le TAEG ? »\nTapez « aide » pour tout voir.', etat };
+      }
     }
   }
 
   function analyserFlux(texte, sens, auj) {
     const m = montant(texte), d = dateDe(texte, auj), cat = categorie(texte);
     return { type: 'flux', donnees: { sens, montant: m.etat === 'ok' ? m.valeur : null, jour: d === null ? auj : d, dateDonnee: d !== null,
-      categorie: sens === 'entree' ? (/(salaire|paie|paye)/i.test(sansAccents(texte)) ? 'salaire' : /(caf|aide|apl|prime d activite|rsa)/.test(sansAccents(texte)) ? 'aides' : 'autre') : (cat || null),
+      categorie: sens === 'entree' ? (categorie(texte, 'entree') || 'autres_revenus') : (cat || null),
       libelle: libelle(texte), statut: 'reel', source: 'conversation' }, montantAmbigu: m.etat === 'ambigu' ? m.valeurs : null };
   }
   function analyserRecurrent(texte) {
-    const t = sansAccents(texte), m = montant(texte), cat = categorie(texte);
-    const type = /(salaire|je gagne|je touche|revenu|caf|allocation|pension)/.test(t) ? 'revenu' : (cat === 'abonnements' || /abonne/.test(t)) ? 'abonnement' : 'charge';
+    const t = sansAccents(texte), m = montant(texte);
+    const estRevenu = /(salaire|je gagne|je touche|revenu|caf|allocation|pension|retraite|chomage|rsa|prime d activite|je percois)/.test(t);
+    const cat = categorie(texte, estRevenu ? 'entree' : 'sortie');
+    const type = estRevenu ? 'revenu' : ((cat && K.parent(cat) === 'abonnements') || /abonne/.test(t)) ? 'abonnement' : 'charge';
     const jm = t.match(/\ble (\d{1,2}|1er)\b/);
     return { type: 'recurrent', donnees: { type, montant: m.etat === 'ok' ? m.valeur : null, frequence: frequence(texte), jour: jm ? (jm[1] === '1er' ? 1 : Math.min(31, Number(jm[1]))) : null,
-      libelle: libelle(texte) || (cat ? NOMS[cat] : ''), categorie: cat || (type === 'revenu' ? 'salaire' : 'autre'), source: 'conversation' }, montantAmbigu: m.etat === 'ambigu' ? m.valeurs : null };
+      libelle: libelle(texte) || (cat ? K.nom(cat, true) : ''), categorie: cat || (type === 'revenu' ? 'salaire' : 'autre'), source: 'conversation' }, montantAmbigu: m.etat === 'ambigu' ? m.valeurs : null };
   }
   function analyserDette(texte) {
     const t = String(texte);
@@ -239,7 +315,7 @@
       if (!d.montant) return { champ: 'montant', question: 'Quel montant ?' };
       if (d.jour === 'invalide') return { champ: 'jour', question: 'Cette date n’existe pas. Quel jour ?' };
       if (d.jour > auj) return { champ: 'jour', question: 'Cette date est dans le futur. Quel jour exactement ?' };
-      if (d.sens === 'sortie' && !d.categorie) return { champ: 'categorie', question: 'C’était pour quoi ? (courses, transport, restaurant, loisirs, santé…)' };
+      if (d.sens === 'sortie' && !d.categorie) return { champ: 'categorie', question: 'C’était pour quoi ? (courses, boulangerie, essence, restaurant, pharmacie, loisirs…)' };
     }
     if (action.type === 'recurrent') {
       if (!d.montant) return { champ: 'montant', question: 'Quel montant ?' };
@@ -271,7 +347,7 @@
       if (!j || j === 'invalide' || j > auj) return { erreur: 'Je n’ai pas reconnu une date passée valable.' };
       d.jour = j; d.dateDonnee = true;
     } else if (m.champ === 'categorie') {
-      d.categorie = categorie(texte) || categorieDirecte(texte) || 'autre';
+      d.categorie = categorie(texte, d.sens) || K.parNom(texte, d.sens) || 'autre';
       if (!d.libelle) d.libelle = String(texte).trim().slice(0, 120).replace(/^./, (c) => c.toUpperCase());
     } else if (m.champ === 'jourDette') {
       if (/ne sais pas|sais pas|aucune idee|inconnu/.test(sansAccents(texte))) d.jour = null;
@@ -285,11 +361,6 @@
     }
     return { action: a };
   }
-  function categorieDirecte(texte) {
-    const t = sansAccents(texte).trim();
-    for (const [c, n] of Object.entries(NOMS)) if (sansAccents(n) === t || c === t) return c;
-    return null;
-  }
   function corriger(action, texte, auj) {
     const a = JSON.parse(JSON.stringify(action));
     const d = a.donnees; let change = false;
@@ -298,7 +369,8 @@
     if (v.etat === 'ok') { if (a.type === 'dette') d.capital = v.valeur; else if (a.type === 'objectif') d.cible = v.valeur; else d.montant = v.valeur; change = true; }
     const j = dateDe(texte, auj);
     if (j && a.type === 'flux') { d.jour = j; d.dateDonnee = true; change = true; }
-    const c = categorie(texte) || categorieDirecte(texte.replace(/^.*cat[ée]gorie\s*/i, ''));
+    const sensA = a.type === 'flux' ? d.sens : (d.type === 'revenu' ? 'entree' : 'sortie');
+    const c = categorie(texte, sensA) || K.parNom(texte.replace(/^.*cat[ée]gorie\s*/i, ''), sensA);
     if (c && (a.type === 'flux' || a.type === 'recurrent')) { d.categorie = c; change = true; }
     return change ? a : null;
   }
@@ -315,13 +387,13 @@
     if (a.type === 'flux') {
       const quand = d.dateDonnee ? 'le ' + dateLisible(d.jour) : 'aujourd’hui (' + dateLisible(d.jour) + ')';
       return d.sens === 'sortie'
-        ? 'Dépense de ' + M.euros(d.montant) + ', ' + (NOMS[d.categorie] || d.categorie).toLowerCase() + (d.libelle ? ' (' + d.libelle + ')' : '') + ', ' + quand + '.'
-        : 'Rentrée d’argent de ' + M.euros(d.montant) + (d.libelle ? ' (' + d.libelle + ')' : '') + ', ' + quand + ', comptée comme reçue.';
+        ? 'Dépense de ' + M.euros(d.montant) + ', catégorie « ' + nomCat(d.categorie) + ' »' + (d.libelle ? ' (' + d.libelle + ')' : '') + ', ' + quand + '.'
+        : 'Rentrée d’argent de ' + M.euros(d.montant) + ', « ' + nomCat(d.categorie) + ' »' + (d.libelle ? ' (' + d.libelle + ')' : '') + ', ' + quand + ', comptée comme reçue.';
     }
     if (a.type === 'recurrent') {
       const f = { hebdomadaire: 'par semaine', mensuel: 'par mois', trimestriel: 'par trimestre', annuel: 'par an' }[d.frequence];
       const quoi = { revenu: 'Revenu régulier', charge: 'Dépense régulière', abonnement: 'Abonnement' }[d.type];
-      return quoi + ' « ' + d.libelle + ' » : ' + M.euros(d.montant) + ' ' + f + (d.jour ? ', le ' + d.jour + ' du mois' : '') + (d.frequence !== 'mensuel' ? ' (soit ' + M.euros(M.mensuel(d)) + ' par mois)' : '') + '.';
+      return quoi + ' « ' + d.libelle + ' » (' + nomCat(d.categorie) + ') : ' + M.euros(d.montant) + ' ' + f + (d.jour ? ', le ' + d.jour + ' du mois' : '') + (d.frequence !== 'mensuel' ? ' (soit ' + M.euros(M.mensuel(d)) + ' par mois)' : '') + '.';
     }
     if (a.type === 'dette') return 'Crédit « ' + d.libelle + ' » : reste ' + M.euros(d.capital) + ', ' + M.euros(d.mensualite) + ' par mois' + (d.jour ? ' (prélevée le ' + d.jour + ')' : ', date de prélèvement inconnue') + ', taux ' + (d.taux === null ? 'inconnu (les intérêts ne pourront pas être calculés)' : String(d.taux).replace('.', ',') + ' %') + '.';
     if (a.type === 'memoire') return (d.cle === 'compte.solde' ? 'Solde de votre compte : ' : 'Épargne disponible : ') + M.euros(d.montant) + ', au ' + dateLisible(d.date) + '.';
@@ -332,11 +404,11 @@
     return { flux: 'C’est noté.', recurrent: 'C’est noté. Je le compterai dans vos prévisions.', dette: 'C’est noté. Je peux maintenant comparer les façons de rembourser.', objectif: 'C’est noté. Je suivrai votre progression.', memoire: 'C’est noté. Mettez-le à jour quand il change : mes prévisions en dépendent.' }[a.type];
   }
 
-  const AIDE = 'Je peux :\n• noter une dépense : « J’ai dépensé 65 € au supermarché hier »\n• noter une rentrée : « J’ai reçu 1 500 € de salaire »\n• noter une dépense régulière : « Mon loyer est de 600 € par mois, le 5 »\n• noter un crédit : « Je dois 3 000 € à Cofidis, 120 € par mois, 19,9 % »\n• suivre un projet : « Je veux mettre 1 000 € de côté pour les vacances en juillet »\n• répondre : « Combien il me reste ? », « Est-ce que je vais être à découvert ? », « Où faire des économies ? », « Comment je m’en sors ? »\nJe vous demande toujours confirmation avant d’enregistrer.';
+  const AIDE = 'Je peux :\n• noter une dépense : « J’ai dépensé 65 € au supermarché hier », « 12 € à la boulangerie »\n• noter une rentrée : « J’ai reçu 1 500 € de salaire »\n• noter une dépense régulière : « Mon loyer est de 600 € par mois, le 5 »\n• noter un crédit : « Je dois 3 000 € à Cofidis, 120 € par mois, 19,9 % »\n• suivre un projet : « Je veux mettre 1 000 € de côté pour les vacances en juillet »\n• répondre sur vos chiffres : « Combien il me reste ? », « Est-ce que je vais être à découvert ? », « Où part mon argent ? », « Combien j’ai dépensé en courses le mois dernier ? », « Quels sont mes abonnements ? », « Combien je peux épargner ? »\n• conseiller : « Comment payer moins d’électricité ? », « Où faire des économies ? »\n• expliquer : « C’est quoi le TAEG ? », « Explique la règle 50/30/20 », « Comment résilier une assurance ? »\n• vous dire ce qu’il me manque : « Que dois-tu savoir de moi ? »\nJe vous demande toujours confirmation avant d’enregistrer.';
 
   // Emplacement prévu pour un modèle de langage (désactivé : budget 0 €, et aucune donnée ne quitte l'appareil vers un tiers).
   const adaptateurModele = { actif: false, comprendre: null };
 
-  const API = { creer, repondre, intention, montant, dateDe, categorie, libelle, frequence, resume, NOMS, CATEGORIES, adaptateurModele, sansAccents };
+  const API = { creer, repondre, intention, question, montant, dateDe, categorie, libelle, frequence, resume, NOMS, nomCat, adaptateurModele, sansAccents, corrige };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else racine.MCDialogue = API;
 })(typeof self !== 'undefined' ? self : this);
