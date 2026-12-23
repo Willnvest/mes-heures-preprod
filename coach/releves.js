@@ -59,7 +59,8 @@
 
   const IGNORER = /^(ancien|nouveau)?\s*solde|^solde (au|crediteur|debiteur|initial|final)|^total|^report|^sous[- ]total|^montant total|^page \d|^releve/;
   // ---------- Tableaux (CSV, Excel, OpenOffice) ----------
-  const ENTREE_MOTS = /(vir(ement)?\s*(sepa\s*)?(recu|inst(antane)?\s*recu|de\b)|salaire|paie\b|remise|rembours|avoir|prime|caf\b|allocation|france travail|pole emploi|cpam|depot|versement|interets crediteurs)/;
+  const SORTIE_MOTS = /^(achat|retrait|frais|prlv|prelevement|paiement|cb |carte |commission|cotisation|virement (instantane )?emis|vir (inst )?emis)|\b(emis|prlv sepa)\b/;
+  const ENTREE_MOTS = /(credit compte|acompte|vir(ement)?\s*(sepa\s*)?(recu|inst(antane)?\s*recu|de\b)|salaire|paie\b|remise|rembours|avoir|prime|caf\b|allocation|france travail|pole emploi|cpam|depot|versement|interets crediteurs)/;
   function lireTableau(lignes) {
     const rows = [], numeros = [];
     (lignes || []).forEach((r, n) => { const v = (r || []).map((c) => String(c == null ? '' : c).trim()); if (v.some((c) => c)) { rows.push(v); numeros.push(n + 1); } });
@@ -156,7 +157,8 @@
 
   // ---------- Relevé en texte libre (PDF, photo, copier-coller) ----------
   // lignes : [{ texte, mots?: [{ t, x }] }] ; x = position horizontale du mot entre 0 et 1 (si connue).
-  function lireReleve(lignes, aujourdhui) {
+  function lireReleve(lignes, aujourdhui, options = {}) {
+    const ocr = !!options.ocr;
     const auj = aujourdhui || M.iso(new Date());
     const L = (lignes || []).map((l) => (typeof l === 'string' ? { texte: l } : l)).filter((l) => l && String(l.texte || '').trim());
     const tout = L.map((l) => l.texte).join('\n');
@@ -183,32 +185,47 @@
       }
     }
     const operations = [], rejets = [];
-    let derniere = null, suite = 0;
+    // 1er passage : chaque ligne devient une opération, un morceau de libellé (« orphelin ») ou une coupure.
+    const items = [];
     L.forEach((l, i) => {
+      const y = typeof l.y === 'number' ? l.y : null;
       let mots = l.mots ? l.mots.map((m) => ({ t: String(m.t).trim(), x: m.x })).filter((m) => m.t) : String(l.texte).trim().split(/\s+/).map((t) => ({ t, x: null }));
       // « 1 234,56 » coupé en deux mots → un seul montant.
       for (let k = 0; k < mots.length - 1; k++) if (/^[-+]?\d{1,3}$/.test(mots[k].t) && /^\d{3}[.,]\d{2}(?:€)?[-]?$/.test(mots[k + 1].t)) { mots[k] = { t: mots[k].t + mots[k + 1].t, x: mots[k + 1].x }; mots.splice(k + 1, 1); }
-      mots = mots.filter((m) => m.t !== '€' && !/^eur$/i.test(m.t));
-      // Date en tête (« 12/12 », « 12.12.26 », « 12 déc. »).
+      if (ocr) {
+        // Lecture d'image : virgule perdue (« 115772 € » → 1 157,72) ou remplacée par une espace (« 100 00 € », « 18, 58 »).
+        const n = mots.length;
+        for (let k = Math.max(0, n - 4); k < mots.length - 1; k++) {
+          const a = mots[k].t, b = mots[k + 1].t;
+          if (/^[-+]?\d{1,3}[,.]?$/.test(a) && /^\d{2}(€)?$/.test(b) && (b.endsWith('€') || (mots[k + 2] && /^(€|eur)$/i.test(mots[k + 2].t)))) { mots[k] = { t: a.replace(/[,.]$/, '') + ',' + b, x: mots[k + 1].x }; mots.splice(k + 1, 1); }
+        }
+        for (let k = Math.max(0, mots.length - 2); k < mots.length; k++) {
+          const a = mots[k].t, euro = a.endsWith('€') || (mots[k + 1] && /^(€|eur)$/i.test(mots[k + 1].t));
+          if (euro && /^[-+]?\d{3,9}€?$/.test(a)) { const x = a.replace('€', ''); mots[k] = { t: x.slice(0, -2) + ',' + x.slice(-2), x: mots[k].x, devine: true }; }
+        }
+      }
+      mots = mots.map((m) => (/^[-+]?\d[\d.,]*€$/.test(m.t) ? { ...m, t: m.t.slice(0, -1) } : m)).filter((m) => m.t !== '€' && !/^eur$/i.test(m.t));
+      const tl = sa(l.texte);
+      // En-tête de colonnes (répété à chaque page) : jamais collé à un libellé.
+      if ((/debit/.test(tl) && /credit/.test(tl)) || (/\bdate\b/.test(tl) && /(libelle|montant|operation|debit|credit)/.test(tl))) { items.push({ type: 'coupure', y }); return; }
+      // Date en tête (« 12/12 », « 12.12.26 », « 12 déc. »), éventuellement après un numéro de ligne (« 3 05/11/2026 »).
       let jour = null, d = 0;
       if (mots[0] && ressembleDate(mots[0].t)) { jour = lireDate(mots[0].t, ctx); d = 1; }
       else if (mots[1] && /^\d{1,2}$/.test(mots[0].t) && MOIS[sa(mots[1].t).replace(/\.$/, '')]) { jour = lireDate(mots[0].t + ' ' + sa(mots[1].t).replace(/\.$/, ''), ctx); d = 2; }
+      else if (mots[1] && /^(n°?\s*)?\d{1,4}[.)]?$/i.test(mots[0].t) && ressembleDate(mots[1].t)) { jour = lireDate(mots[1].t, ctx); d = 2; }
       if (jour && mots[d] && ressembleDate(mots[d].t)) d++;  // date de valeur juste après
       // Montants en fin de ligne.
       const montants = [];
       let k = mots.length - 1;
       while (k >= d && RE_MONTANT.test(mots[k].t)) { montants.unshift(mots[k]); k--; }
       const libelle = mots.slice(d, k + 1).map((m) => m.t).join(' ').replace(/\s+/g, ' ').trim();
-      // En-tête de colonnes répété (nouvelle page) : jamais collé au libellé précédent.
-      if (/debit/.test(sa(l.texte)) && /credit/.test(sa(l.texte))) { derniere = null; return; }
       if (!jour) {
-        // Suite du libellé de l'opération précédente (deux lignes au plus, sans montant).
-        if (derniere && !montants.length && suite < 2 && libelle && !IGNORER.test(sa(libelle))) { derniere.libelle = (derniere.libelle + ' ' + libelle).slice(0, 120); suite++; }
-        else derniere = null;
+        if (!montants.length && libelle && !IGNORER.test(sa(libelle))) items.push({ type: 'orphelin', texte: libelle, y });
+        else items.push({ type: 'coupure', y });
         return;
       }
-      if (IGNORER.test(sa(libelle))) { derniere = null; return; }
-      if (!montants.length) { rejets.push({ ligne: i + 1, raison: 'montant illisible' }); derniere = null; return; }
+      if (IGNORER.test(sa(libelle))) { items.push({ type: 'coupure', y }); return; }
+      if (!montants.length) { rejets.push({ ligne: i + 1, raison: 'montant illisible' }); items.push({ type: 'coupure', y }); return; }
       let choisi = montants[0], sens = null, deduit = true;
       if (colonnes && montants.every((m) => m.x !== null)) {
         const cands = montants.map((m) => {
@@ -219,18 +236,49 @@
         if (cands.length) { choisi = cands[0].m; sens = cands[0].col === 'debit' ? 'sortie' : 'entree'; deduit = false; }
       }
       const v = lireMontant(choisi.t);
-      if (!v) { rejets.push({ ligne: i + 1, raison: 'montant illisible' }); return; }
+      if (!v) { rejets.push({ ligne: i + 1, raison: 'montant illisible' }); items.push({ type: 'coupure', y }); return; }
+      let signe = null;
       if (!sens) {
-        if (/^-|-$|^\(/.test(choisi.t)) { sens = 'sortie'; deduit = false; }
-        else if (/^\+/.test(choisi.t)) { sens = 'entree'; deduit = false; }
-        else sens = ENTREE_MOTS.test(sa(libelle)) ? 'entree' : 'sortie';
+        if (/^-|-$|^\(/.test(choisi.t)) { sens = 'sortie'; deduit = false; signe = '-'; }
+        else if (/^\+/.test(choisi.t)) { sens = 'entree'; deduit = false; signe = '+'; }
+        else sens = SORTIE_MOTS.test(sa(libelle)) ? 'sortie' : ENTREE_MOTS.test(sa(libelle)) ? 'entree' : 'sortie';
       }
       if (montants.length > 1 && !colonnes) deduit = true;
-      if (!jour) { rejets.push({ ligne: i + 1, raison: 'date illisible' }); return; }
-      derniere = { jour, sens, montant: Math.abs(v), libelle: libelle.slice(0, 120), sensDeduit: deduit };
-      suite = 0;
-      operations.push(derniere);
+      const op = { jour, sens, montant: Math.abs(v), libelle, sensDeduit: deduit, _signe: signe, _avant: [], _apres: [] };
+      operations.push(op);
+      items.push({ type: 'op', op, y });
     });
+    // 2e passage : chaque morceau de libellé va à l'opération la plus proche. Sans positions (texte simple),
+    // il complète l'opération précédente (deux lignes au plus), comme sur la plupart des relevés.
+    const avecY = items.length && items.every((it) => it.y !== null);
+    let pas = Infinity;
+    if (avecY) {
+      const ecarts = [];
+      for (let k = 1; k < items.length; k++) { const e = items[k].y - items[k - 1].y; if (e > 0) ecarts.push(e); }
+      ecarts.sort((a, b) => a - b);
+      if (ecarts.length) pas = ecarts[Math.floor(ecarts.length / 2)];
+    }
+    items.forEach((it, k) => {
+      if (it.type !== 'orphelin') return;
+      let a = null, b = null;
+      for (let j = k - 1; j >= 0; j--) { if (items[j].type === 'op') { a = items[j]; break; } if (items[j].type === 'coupure') break; }
+      for (let j = k + 1; j < items.length; j++) { if (items[j].type === 'op') { b = items[j]; break; } if (items[j].type === 'coupure') break; }
+      if (!avecY) { if (a && a.op._apres.length < 2) a.op._apres.push(it.texte); return; }
+      const max = pas * 1.6;
+      const da = a ? it.y - a.y : Infinity, db = b ? b.y - it.y : Infinity;
+      if (db < da && db <= max && b.op._avant.length < 2) b.op._avant.push(it.texte);
+      else if (da <= max && a.op._apres.length < 2) a.op._apres.push(it.texte);
+    });
+    // Relevé où seules les sorties portent un signe « - » : les montants sans signe sont des rentrées.
+    // (Pas sur une photo : la lecture d'image perd souvent les « - ».)
+    const signes = !colonnes && !ocr && operations.some((o) => o._signe === '-');
+    for (const o of operations) {
+      o.libelle = [o.libelle, ...o._avant, ...o._apres].join(' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+      if (signes && !o._signe && o.sensDeduit && !SORTIE_MOTS.test(sa(o.libelle))) { o.sens = 'entree'; o.sensDeduit = false; }
+      if (o.sensDeduit && SORTIE_MOTS.test(sa(o.libelle)) && !o._signe) o.sens = 'sortie';
+      else if (o.sensDeduit && !o._signe && ENTREE_MOTS.test(sa(o.libelle)) && !SORTIE_MOTS.test(sa(o.libelle))) o.sens = 'entree';
+      delete o._signe; delete o._avant; delete o._apres;
+    }
     if (!operations.length) return { ok: false, raison: 'Je n’ai reconnu aucune opération (une date en début de ligne et un montant avec centimes en fin de ligne).', rejets };
     return { ok: true, format: 'releve', operations, rejets, periode: ctx.fin || null };
   }

@@ -73,7 +73,7 @@
     return pdfjs;
   }
   // Regroupe les morceaux de texte d'une page en lignes de mots avec leur position horizontale (0 à 1).
-  function lignesDePage(items, largeur) {
+  function lignesDePage(items, largeur, hauteur = 0, decalage = 0) {
     const morceaux = items.filter((it) => it.str && it.str.trim()).map((it) => ({ s: it.str, x: it.transform[4], y: it.transform[5], l: it.width || 0, h: Math.abs(it.transform[3]) || 8 }));
     morceaux.sort((a, b) => b.y - a.y || a.x - b.x);
     const lignes = [];
@@ -99,7 +99,7 @@
         });
         finPrec = m.x + m.l;
       }
-      return { texte: mots.map((w) => w.t).join(' '), mots };
+      return { texte: mots.map((w) => w.t).join(' '), mots, y: decalage + (hauteur - l.y) };
     });
   }
   async function lirePDF(f, progres) {
@@ -115,17 +115,18 @@
       const vue = page.getViewport({ scale: 1 });
       const tc = await page.getTextContent();
       const texte = tc.items.map((i) => i.str || '').join('').replace(/\s/g, '');
-      if (texte.length >= 30) { lignes.push(...lignesDePage(tc.items, vue.width)); continue; }
+      if (texte.length >= 30) { lignes.push(...lignesDePage(tc.items, vue.width, vue.height, p * 100000)); continue; }
       // Page scannée (image) : on la dessine puis on reconnaît le texte.
       ocr++;
       const echelle = Math.min(3, 2000 / vue.width);
       const v2 = page.getViewport({ scale: echelle });
       const c = document.createElement('canvas'); c.width = Math.ceil(v2.width); c.height = Math.ceil(v2.height);
       await page.render({ canvasContext: c.getContext('2d'), viewport: v2 }).promise;
-      lignes.push(...(await reconnaitre(c, (x) => progres('Page ' + p + ' sur ' + n + ' (scannée) : ' + x))));
+      nettoyer(c);
+      lignes.push(...(await reconnaitre(c, (x) => progres('Page ' + p + ' sur ' + n + ' (scannée) : ' + x), p * 100000)));
     }
     try { await (typeof tache.destroy === 'function' ? tache.destroy() : doc.cleanup && doc.cleanup()); } catch (e) { /* libération de mémoire seulement */ }
-    const r = R.lireReleve(lignes, aujourdhui());
+    const r = R.lireReleve(lignes, aujourdhui(), { ocr: ocr > 0 });
     if (doc.numPages > n) r.avertissement = 'Seules les ' + n + ' premières pages ont été lues.';
     if (ocr) r.ocr = true;
     return r;
@@ -144,14 +145,24 @@
     });
     return ocrWorker;
   }
-  async function reconnaitre(image, progres) {
+  async function reconnaitre(image, progres, decalage = 0) {
     const w = await travailleurOCR(progres);
     const { data } = await w.recognize(image, {}, { blocks: true });
     const largeur = image.width || (data.blocks && data.blocks[0] && data.blocks[0].bbox.x1) || 1;
-    const out = [];
-    for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || [])
-      out.push({ texte: l.text.trim(), mots: (l.words || []).map((m) => ({ t: m.text, x: (m.bbox.x0 + m.bbox.x1) / 2 / largeur })) });
-    return out;
+    const mots = [];
+    for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) for (const m of l.words || []) {
+      if (!m.text || !m.text.trim()) continue;
+      mots.push({ t: m.text.trim(), x0: m.bbox.x0, x: (m.bbox.x0 + m.bbox.x1) / 2 / largeur, y: (m.bbox.y0 + m.bbox.y1) / 2, h: Math.max(4, m.bbox.y1 - m.bbox.y0) });
+    }
+    // Lignes reconstruites par hauteur : Tesseract découpe parfois un tableau en colonnes séparées.
+    mots.sort((a, b) => a.y - b.y);
+    const lignes = [];
+    for (const m of mots) {
+      const l = lignes.find((x) => Math.abs(x.y - m.y) <= Math.min(x.h, m.h) * 0.5);
+      if (l) { l.m.push(m); l.y = (l.y * (l.m.length - 1) + m.y) / l.m.length; } else lignes.push({ y: m.y, h: m.h, m: [m] });
+    }
+    lignes.sort((a, b) => a.y - b.y);
+    return lignes.map((l) => { l.m.sort((a, b) => a.x0 - b.x0); return { texte: l.m.map((m) => m.t).join(' '), mots: l.m.map((m) => ({ t: m.t, x: m.x })), y: decalage + l.y }; });
   }
   // Prépare la photo : bonne orientation, agrandie si petite, réduite si énorme.
   async function canevas(f) {
@@ -161,15 +172,34 @@
       if (/hei[cf]$/.test(extension(f.name)) || /hei[cf]/.test(f.type)) throw new Error('Ce téléphone ne sait pas ouvrir les photos HEIC. Faites plutôt une capture d’écran du relevé, ou réglez l’appareil photo sur « le plus compatible » (JPEG).');
       return null;  // Tesseract essaiera de lire le fichier lui-même (TIFF par exemple)
     }
-    const k = Math.max(1, 1600 / img.width) > 1 ? Math.min(2.5, 1600 / img.width) : Math.min(1, 3000 / img.width);
+    // Petite capture d'écran : agrandie vers 2 400 points de large (meilleur résultat mesuré sur un relevé réel).
+    const k = img.width < 2400 ? Math.min(3, 2400 / img.width) : Math.min(1, 3000 / img.width);
     const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height);
+    return nettoyer(c);
+  }
+  // Texte en couleur (montants orange, rouges, verts) ou écran sombre : tout texte devient noir sur fond blanc.
+  // On garde le canal le plus sombre de chaque point (un orange vif a peu de bleu), puis on renforce le contraste.
+  function nettoyer(c) {
+    const g = c.getContext('2d', { willReadFrequently: true });
+    let img;
+    try { img = g.getImageData(0, 0, c.width, c.height); } catch (e) { return c; }
+    const p = img.data;
+    let somme = 0;
+    for (let i = 0; i < p.length; i += 16) somme += Math.max(p[i], p[i + 1], p[i + 2]);
+    const sombre = somme / (p.length / 16) < 110;      // capture d'une appli en mode sombre : texte clair sur fond foncé
+    for (let i = 0; i < p.length; i += 4) {
+      let v = sombre ? 255 - Math.max(p[i], p[i + 1], p[i + 2]) : Math.min(p[i], p[i + 1], p[i + 2]);
+      v = v <= 60 ? 0 : v >= 200 ? 255 : Math.round(((v - 60) * 255) / 140);
+      p[i] = p[i + 1] = p[i + 2] = v;
+    }
+    g.putImageData(img, 0, 0);
     return c;
   }
   async function lireImage(f, progres) {
     const c = await canevas(f);
     const lignes = await reconnaitre(c || f, progres);
-    const r = R.lireReleve(lignes, aujourdhui());
+    const r = R.lireReleve(lignes, aujourdhui(), { ocr: true });
     r.ocr = true;
     return r;
   }

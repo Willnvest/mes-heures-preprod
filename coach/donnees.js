@@ -44,6 +44,18 @@
     async effacer(conf, exemple) { if (!exemple && conf !== 'EFFACER') throw new Error(erreur('CONFIRMATION')); let n = 0; for (const k of Object.keys(memo.tables)) { const av = memo.tables[k].length; memo.tables[k] = memo.tables[k].filter((x) => exemple && !x.essai); n += av - memo.tables[k].length; } return { lignes_effacees: n }; },
     async journal() { return [{ at: new Date().toISOString(), action: 'ouverture', objet: null }]; },
     async validerCode() { return true; },
+    // Heures FICTIVES pour la démonstration : 4 mois de postes de 7 h en semaine, et 2 semaines à venir.
+    async heures() {
+      if (typeof defaultPayParams !== 'function') return null;
+      const shifts = [], j = new Date(); j.setHours(12, 0, 0, 0);
+      const fin = new Date(j); fin.setDate(fin.getDate() + 14);
+      for (let d = new Date(j.getFullYear(), j.getMonth() - 3, 1, 12); d <= fin; d.setDate(d.getDate() + 1)) {
+        const wd = d.getDay(); if (wd === 0 || wd === 6 || d.getDate() % 9 === 0) continue;
+        const iso = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        shifts.push({ id: iso, date: iso, start: wd === 5 ? '06:00' : '08:00', end: wd === 5 ? '13:00' : '15:30', breaks: wd === 5 ? [] : [{ durationMin: 30, paid: false }], source: 'manual' });
+      }
+      return { etat: { shifts, params: [defaultPayParams('2000-01-01', 1231)], slips: {}, interim: true, agency: null }, detail: false, source: 'démonstration' };
+    },
   };
 
   // ---------- Serveur ----------
@@ -82,6 +94,22 @@
     async exporter() { return verifier(await sb.rpc('mc_exporter')); },
     async effacer(conf, exemple) { return verifier(await sb.rpc('mc_effacer', { p_confirmation: conf || null, p_seulement_exemple: !!exemple })); },
     async journal() { return verifier(await sb.rpc('mc_journal_lire', { p_limite: 50 })); },
+    // Données de MES HEURES de la personne connectée (lecture seule) : d'abord celles de ce téléphone,
+    // à condition qu'elles appartiennent bien à ce compte ; sinon sa propre ligne du compte (protégée côté serveur).
+    async heures() {
+      const { data } = await sb.auth.getSession();
+      const uid = data && data.session && data.session.user && data.session.user.id;
+      if (!uid) return null;
+      let detail = false;
+      try { detail = JSON.parse(localStorage.getItem('mes-heures:config') || 'null')?.flags?.moteur_detaille === true; } catch (e) { detail = false; }
+      try {
+        const loc = JSON.parse(localStorage.getItem('mes-heures:v2') || 'null');
+        if (loc && loc.owner === uid && Array.isArray(loc.shifts)) return { etat: loc, detail, source: 'ce téléphone' };
+      } catch (e) { /* copie locale illisible : on lit le compte */ }
+      const r = await sb.from('user_data').select('state').eq('user_id', uid).maybeSingle();
+      if (r.error || !r.data || !r.data.state) return null;
+      return { etat: r.data.state, detail, source: 'votre compte' };
+    },
   };
 
   base.api = demo ? demoApi : serveurApi;

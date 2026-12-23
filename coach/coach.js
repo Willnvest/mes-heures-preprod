@@ -31,9 +31,20 @@
     S.etat = await api.etat();
     if (!S.etat.acces) { S.vue = 'ferme'; return afficher(); }
     S.d = await api.charger();
+    S.paie = await chargerPaie();
     S.vue = 'app';
     if (!S.chat.length) S.chat.push({ qui: 'coach', texte: 'Bonjour. Dites-moi une dépense, une rentrée d’argent ou posez une question. Je vous demanderai toujours confirmation avant d’enregistrer.' });
     afficher();
+  }
+  // Lecture seule des heures et du planning de MES HEURES, calculés avec le même moteur de paie que l'application.
+  async function chargerPaie() {
+    try {
+      const h = api.heures ? await api.heures() : null;
+      if (!h || typeof computeMonth !== 'function' || !self.MCPaie) return null;
+      const a = MCPaie.analyser(h.etat, { computeMonth }, auj(), { detail: h.detail });
+      if (a) a.source = h.source;
+      return a;
+    } catch (e) { return null; }
   }
   async function recharger() { S.d = await api.charger(); afficher(); }
 
@@ -54,12 +65,20 @@
     const moy = M.moyennesMensuelles(d.flux, j);
     const solde = mem('compte.solde');
     const epargne = mem('epargne.disponible');
-    const revenus = ch.revenus > 0 ? ch.revenus : (moy.possible && moy.entrees > 0 ? moy.entrees : null);
+    // Revenus : le salaire vient de MES HEURES quand des heures y sont saisies (plus juste quand les heures varient),
+    // sinon des rentrées régulières déclarées, sinon de la moyenne des rentrées enregistrées.
+    const P = S.paie && S.paie.aDesDonnees ? S.paie : null;
+    const salaireDeclare = d.recurrents.filter((x) => x.type === 'revenu' && M.racineCat(x.categorie) === 'salaire').reduce((s, x) => s + M.mensuel(x), 0);
+    const salaireMH = P ? (P.moyenneNet || (P.courant && P.courant.net) || null) : null;
+    let revenus = null, sourceRev = null;
+    if (salaireMH) { revenus = ch.revenus - salaireDeclare + salaireMH; sourceRev = 'mes_heures'; }
+    else if (ch.revenus > 0) { revenus = ch.revenus; sourceRev = 'declares'; }
+    else if (moy.possible && moy.entrees > 0) { revenus = moy.entrees; sourceRev = 'releves'; }
     const prev = solde && Number.isFinite(solde.montant)
       ? M.prevision({ soldeDepart: solde.montant, dateSolde: solde.date, jours: 45, recurrents: d.recurrents, dettes: d.dettes.map((x) => ({ libelle: x.libelle, mensualite: x.mensualite, prochaine: x.prochaine })), courantesMensuelles: moy.possible ? moy.courantes : null })
       : { possible: false, raison: 'Dites-moi le solde actuel de votre compte pour que je calcule les prochaines semaines.' };
     return {
-      ch, mens, moy, solde, epargne, revenus, prev,
+      ch, mens, moy, solde, epargne, revenus, prev, sourceRev, salaireMH, salaireDeclare,
       reste: M.resteDisponible(d.flux, d.recurrents, j),
       mois: M.resumeMois(d.flux, M.moisDe(j)),
       sante: M.sante({ revenusMensuels: revenus, chargesFixes: ch.total + mens, depensesVariables: moy.possible ? moy.courantes : NaN, mensualitesDettes: mens,
@@ -118,6 +137,21 @@
       ${r.chargesAVenir ? ligne('Charges régulières à venir', '− ' + E(r.chargesAVenir)) : ''}${r.chargesPasseesNonSaisies ? ligne('Charges passées non retrouvées', '− ' + E(r.chargesPasseesNonSaisies)) : ''}
       ${r.revenusAVenir + r.revenusNonConfirmes ? ligne('<span class="petit">Revenus attendus, non comptés</span>', '<span class="petit">' + E(r.revenusAVenir + r.revenusNonConfirmes) + '</span>') : ''}
       ${r.estimationsNonComptees ? ligne('<span class="petit">Estimations, non comptées</span>', '<span class="petit">' + E(r.estimationsNonComptees) + '</span>') : ''}</ul>${hyp(r.hypotheses)}</section>`;
+
+    // Salaire d'après MES HEURES (lecture seule)
+    const P = S.paie && S.paie.aDesDonnees ? S.paie : null;
+    const hh = (h) => { const t = Math.round((h || 0) * 60); return Math.floor(t / 60) + ' h' + (t % 60 ? ' ' + String(t % 60).padStart(2, '0') : ''); };
+    html += `<section class="carte"><h2>Mon salaire d’après Mes heures</h2>`;
+    if (!P) html += `<p>${S.paie === null ? 'Vos données Mes heures ne sont pas lisibles sur ce téléphone : ouvrez <a href="../">Mes heures</a> une fois, connecté, puis revenez.' : 'Aucune heure dans <a href="../">Mes heures</a> pour l’instant. Ajoutez vos journées ou votre planning : j’estimerai votre paie et je l’utiliserai pour votre budget.'}</p>`;
+    else {
+      const m = P.courant;
+      html += `<p class="petit">Calculé avec vos heures et vos règles de paie de Mes heures (lecture seule, rien n’est modifié). Estimation : le montant exact est sur la fiche de paie.</p>
+        <ul class="lignes">${ligne(esc(m.nom.charAt(0).toUpperCase() + m.nom.slice(1)) + ` <span class="petit">${hh(m.heures)}${m.joursPrevus ? ', planning compris' : ''}</span>`, m.vide ? '—' : E(m.net || 0) + ' net')}
+        ${P.mois.filter((x) => x.complet && !x.vide).reverse().map((x) => ligne(esc(x.nom.charAt(0).toUpperCase() + x.nom.slice(1)) + ` <span class="petit">${hh(x.heures)}</span>`, (x.bulletin !== null ? E(x.bulletin) + ' <span class="petit">fiche</span>' : E(x.net || 0)))).join('')}</ul>
+        ${P.moyenneNet ? `<p>Paie nette moyenne : <b>${E(P.moyenneNet)}</b> par mois${P.netHoraire ? ', soit ' + E(P.netHoraire) + ' par heure' : ''}. ${c.sourceRev === 'mes_heures' ? 'C’est le salaire que j’utilise pour vos calculs.' : ''}</p>` : ''}
+        ${P.prochains.length ? `<p class="petit">Prochaine journée : ${dateFr(P.prochains[0].date)}, ${esc(P.prochains[0].debut)} – ${esc(P.prochains[0].fin)}.</p>` : ''}`;
+    }
+    html += `</section>`;
 
     // Compte et prévision
     const p = c.prev;
@@ -297,7 +331,7 @@
     let html = `<section class="carte"><div class="chat" id="chat" aria-live="polite">${S.chat.map((m) => `<div class="bulle ${m.qui}">${esc(m.texte)}</div>`).join('')}</div>
       ${S.conv.attente && !S.conv.attente.manque ? '<div class="rangee"><button class="btn" data-a="dire" data-texte="oui">Oui, enregistrer</button><button class="btn doux" data-a="dire" data-texte="non">Non</button></div>' : ''}
       <form class="saisie" data-f="chat"><input name="texte" autocomplete="off" maxlength="500" placeholder="Écrivez ici…" aria-label="Message"><button class="btn">Envoyer</button></form>
-      <div class="suggestions">${['Où part mon argent ?', 'Combien il me reste ?', 'Est-ce que je vais être à découvert ?', 'Comment faire des économies ?', 'Que dois-tu savoir de moi ?', 'Combien je peux épargner ?', 'aide'].map((s) => `<button data-a="dire" data-texte="${esc(s)}">${esc(s)}</button>`).join('')}</div></section>`;
+      <div class="suggestions">${['Fais le point', 'Combien je vais toucher ce mois-ci ?', 'Où part mon argent ?', 'Combien il me reste ?', 'Est-ce que je vais être à découvert ?', 'D’où viennent tes chiffres ?', 'Comment faire des économies ?', 'Que dois-tu savoir de moi ?', 'aide'].map((s) => `<button data-a="dire" data-texte="${esc(s)}">${esc(s)}</button>`).join('')}</div></section>`;
     html += fiches();
     html += `<section class="carte"><h2>Rapport du mois</h2><p class="petit">Un résumé imprimable ou à enregistrer en PDF (menu du navigateur → Imprimer).</p><div class="rangee"><button class="btn doux" data-a="rapport">Afficher le rapport</button></div>${S.rapport ? rapport(c) : ''}</section>`;
     html += reglages();
@@ -343,7 +377,7 @@
     const d = S.d, j = auj();
     const moisAvec = new Set(d.flux.filter((f) => f.statut === 'reel' && f.jour < M.moisDe(j) + '-01').map((f) => M.moisDe(f.jour))).size;
     return [
-      { ok: d.recurrents.some((x) => x.type === 'revenu'), titre: 'Vos revenus réguliers', pourquoi: 'pour calculer ce que vous pouvez dépenser et épargner', exemple: 'Je touche 1 580 € de salaire par mois' },
+      { ok: d.recurrents.some((x) => x.type === 'revenu') || !!(S.paie && S.paie.moyenneNet), titre: 'Vos revenus réguliers (ou vos heures dans Mes heures)', pourquoi: 'pour calculer ce que vous pouvez dépenser et épargner', exemple: 'Je touche 1 580 € de salaire par mois' },
       { ok: d.recurrents.some((x) => x.type === 'charge'), titre: 'Vos charges fixes (loyer, énergie, assurances…)', pourquoi: 'pour repérer les contrats à comparer', exemple: 'Mon loyer est de 600 € par mois, le 5' },
       { ok: d.recurrents.some((x) => x.type === 'abonnement'), titre: 'Vos abonnements (téléphone, internet, vidéo…)', pourquoi: 'pour trouver ceux qui coûtent cher ou servent peu', exemple: 'Je suis abonné à Netflix pour 13,49 € par mois' },
       { ok: moisAvec >= 1, titre: 'Vos dépenses d’au moins un mois complet', pourquoi: 'pour voir où part l’argent et suivre l’évolution', exemple: null, importer: true, detail: moisAvec ? '' : 'importez le relevé du mois dernier' },
@@ -417,7 +451,7 @@
       catch (e) { S.chat.push({ qui: 'coach', texte: 'Je n’ai pas pu enregistrer : ' + e.message }); return afficher(); }
     }
     let rep;
-    try { rep = r.demande ? repondreQuestion(r.demande) : r.reponse; } catch (e) { rep = 'Je n’ai pas pu faire ce calcul (' + e.message + ').'; }
+    try { rep = r.demande ? (r.prefixe ? r.prefixe + '\n' : '') + repondreQuestion(r.demande) : r.reponse; } catch (e) { rep = 'Je n’ai pas pu faire ce calcul (' + e.message + ').'; }
     S.chat.push({ qui: 'coach', texte: rep });
     afficher();
   }
@@ -460,6 +494,145 @@
   function repondreQuestion(q) {
     const c = calculs(), d = S.d;
     const type = typeof q === 'string' ? q : q.type;
+    // ---------- MES HEURES (salaire estimé, planning) et questions ouvertes ----------
+    const P = S.paie && S.paie.aDesDonnees ? S.paie : null;
+    const fmtH = (h) => { const t = Math.round((h || 0) * 60); return Math.floor(t / 60) + ' h' + (t % 60 ? ' ' + String(t % 60).padStart(2, '0') : ''); };
+    const sansPaie = () => (S.paie === null ? 'Je n’ai pas pu lire vos données Mes heures sur ce téléphone. Ouvrez Mes heures une fois (connecté à votre compte), puis revenez ici.'
+      : 'Je ne trouve aucune journée de travail dans Mes heures. Ajoutez vos heures ou votre planning dans Mes heures : je pourrai alors estimer votre paie et prévoir vos fins de mois.');
+    const ligneMois = (m) => '• ' + m.nom + ' : ' + fmtH(m.heures) + ', net estimé ' + E(m.net || 0) + (m.bulletin !== null ? ' (fiche de paie : ' + E(m.bulletin) + ')' : '');
+    if (type === 'source') {
+      const out = ['Voici d’où viennent mes chiffres. Je n’invente rien : tout vient de ce que vous avez saisi, importé, ou de Mes heures.'];
+      const rv = d.recurrents.filter((x) => x.type === 'revenu');
+      const origine = { conversation: 'dit dans la conversation', manuel: 'saisi dans Mon argent', import: 'relevé importé', exemple: 'exemple' };
+      if (c.sourceRev === 'mes_heures') {
+        const passes = P.mois.filter((m) => m.complet && !m.vide);
+        out.push('Salaire : ' + E(c.salaireMH) + ' par mois = moyenne de vos paies nettes des ' + passes.length + ' dernier(s) mois, calculées par Mes heures avec vos heures pointées et vos règles de paie :\n' + passes.map(ligneMois).join('\n'));
+      }
+      if (rv.length) out.push('Rentrées régulières que vous m’avez données' + (c.sourceRev === 'mes_heures' && c.salaireDeclare ? ' (la ligne de salaire, ' + E(c.salaireDeclare) + ', est remplacée par l’estimation de Mes heures, plus juste quand les heures changent)' : '') + ' :\n'
+        + rv.map((x) => '• ' + x.libelle + ' (' + nomCat(x.categorie) + ') : ' + E(M.mensuel(x)) + '/mois' + (x.created_at ? ', ajoutée le ' + dateFr(String(x.created_at).slice(0, 10)) : '') + (origine[x.source] ? ', ' + origine[x.source] : '')).join('\n'));
+      if (c.sourceRev === 'releves') out.push('Revenus : moyenne de vos rentrées enregistrées sur les 3 derniers mois, ' + E(c.moy.entrees) + ' par mois.');
+      out.push(c.revenus ? 'Total des revenus que j’utilise : ' + E(c.revenus) + ' par mois.' : 'Je ne connais pas encore vos revenus.');
+      if (c.ch.total) out.push('Charges régulières : ' + E(c.ch.total) + ' par mois (liste dans Mon argent → « Rentrées et charges régulières »).');
+      out.push(c.moy.possible ? 'Dépenses courantes : moyenne de ' + E(c.moy.courantes) + ' par mois sur vos opérations des 3 derniers mois.' : 'Dépenses courantes : pas encore assez d’opérations (il faut au moins un mois complet).');
+      out.push('Un chiffre est faux ? Supprimez la ligne dans « Mon argent » (touchez ✕) puis donnez-moi le bon montant.');
+      return out.join('\n\n');
+    }
+    if (type === 'salaire') {
+      if (!P) return sansPaie();
+      const m = q.periode === 'mois_dernier' ? P.mois.find((x) => x.decalage === -1) : q.periode === 'mois_prochain' ? P.suivant : P.courant;
+      if (m.vide) return 'Aucune journée dans Mes heures pour ' + m.nom + '.' + (P.moyenneNet ? ' Pour comparer : votre paie nette moyenne des derniers mois est de ' + E(P.moyenneNet) + '.' : '');
+      const out = ['Paie de ' + m.nom + ' d’après Mes heures :',
+        '• ' + fmtH(m.heures) + ' payées sur ' + m.jours + ' jour(s)' + (m.joursPrevus ? ', dont ' + m.joursPrevus + ' jour(s) encore à venir dans votre planning (' + fmtH(m.heuresPrevues) + ')' : ''),
+        '• Brut estimé : ' + E(m.brut || 0),
+        '• Net estimé : ' + E(m.net || 0)];
+      if (m.bulletin !== null) out.push('• Net réel de votre fiche de paie : ' + E(m.bulletin));
+      if (P.moyenneNet && m.decalage >= 0) out.push('Moyenne des derniers mois : ' + E(P.moyenneNet) + ' net pour ' + fmtH(P.moyenneHeures) + '.' + (m.net && P.moyenneNet ? (m.net >= P.moyenneNet ? ' Ce mois-ci s’annonce au-dessus.' : ' Ce mois-ci s’annonce en dessous : prévoyez un budget plus serré.') : ''));
+      if (P.ecartBulletins !== null && Math.abs(P.ecartBulletins) >= 1000) out.push('D’après vos fiches de paie, l’estimation est en moyenne ' + (P.ecartBulletins > 0 ? 'inférieure' : 'supérieure') + ' de ' + E(Math.abs(P.ecartBulletins)) + ' au montant réel.');
+      if (P.interim) out.push('En intérim : si vous avez demandé un acompte, il sera retiré de cette paie.');
+      out.push('C’est une estimation : le montant exact est sur la fiche de paie. Le détail est dans Mes heures, onglet Salaire.');
+      return out.join('\n');
+    }
+    if (type === 'planning') {
+      if (!P) return sansPaie();
+      if (!P.prochains.length) return 'Aucune journée prévue dans Mes heures à partir d’aujourd’hui. Ajoutez votre planning dans Mes heures (importez la photo du planning ou ajoutez les journées) : je pourrai prévoir la paie du mois.';
+      return 'Vos prochaines journées dans Mes heures :\n' + P.prochains.map((s) => '• ' + dateFr(s.date) + ' : ' + s.debut + ' – ' + s.fin + (s.minutes ? ' (' + fmtH(s.minutes / 60) + ')' : '')).join('\n')
+        + (P.courant && P.courant.joursPrevus ? '\nCe mois-ci, ces journées ajoutent environ ' + fmtH(P.courant.heuresPrevues) + ' à votre paie.' : '');
+    }
+    if (type === 'heures_pour') {
+      if (!P || !P.netHoraire) return P ? 'Il me faut au moins un mois complet d’heures dans Mes heures pour connaître votre gain net par heure.' : sansPaie();
+      const h = MCPaie.heuresPour(q.montant, P);
+      return 'Avec votre gain moyen de ' + E(P.netHoraire) + ' net par heure (vos derniers mois dans Mes heures), il faut environ ' + fmtH(h) + ' de travail pour gagner ' + E(q.montant) + ' net, soit environ ' + Math.ceil(h / 7) + ' journées de 7 h.'
+        + (P.courant && P.courant.heures ? '\nCe mois-ci, vous en êtes à ' + fmtH(P.courant.heures) + ' (planning compris), pour ' + E(P.courant.net || 0) + ' net estimés.' : '');
+    }
+    if (type === 'permettre') {
+      const out = ['Achat envisagé : ' + E(q.montant) + '.'];
+      const r = c.reste.reste;
+      if (Number.isFinite(r) && d.flux.length) {
+        const apres = r - q.montant;
+        if (apres < 0) out.push('Ce mois-ci, c’est non : il vous reste ' + E(r) + ', il manquerait ' + E(-apres) + '.');
+        else if (apres < Math.max(10000, (c.revenus || 0) * 0.1)) out.push('C’est possible mais serré : il vous reste ' + E(r) + ', il ne resterait que ' + E(apres) + ' pour finir le mois.');
+        else out.push('Oui, a priori : il vous reste ' + E(r) + ' ce mois-ci, il resterait ' + E(apres) + '.');
+      } else out.push('Je ne connais pas encore vos dépenses de ce mois : importez votre relevé pour une réponse sûre.');
+      if (c.prev.possible && c.prev.minimum && c.prev.minimum.solde - q.montant < 0) out.push('Attention : avec cet achat, votre compte passerait sous zéro autour du ' + dateFr(c.prev.minimum.jour) + '.');
+      const ce = c.revenus && c.moy.possible ? M.capaciteEpargne(c.revenus, c.ch.total + c.mens, c.moy.courantes) : null;
+      if (ce && ce.possible && ce.mensuelle > 0) out.push('Autre façon : en mettant ' + E(ce.mensuelle) + ' de côté par mois, vous l’auriez en ' + Math.ceil(q.montant / ce.mensuelle) + ' mois sans toucher au budget.');
+      if (P && P.netHoraire) out.push('Cela représente environ ' + fmtH(MCPaie.heuresPour(q.montant, P)) + ' de travail.');
+      out.push('Évitez le paiement en plusieurs fois si le budget est serré : chaque échéance est déjà dépensée.');
+      return out.join('\n');
+    }
+    if (type === 'delai') {
+      const ce = c.revenus && c.moy.possible ? M.capaciteEpargne(c.revenus, c.ch.total + c.mens, c.moy.courantes) : null;
+      if (!ce || !ce.possible) return 'Pour le dire, il me faut vos revenus et au moins un mois complet de dépenses. Demandez « Que dois-tu savoir de moi ? ».';
+      if (ce.mensuelle <= 0) return 'Pour l’instant vos dépenses dépassent vos revenus : il faut d’abord dégager une marge (onglet « Mes économies »). Même 20 € par mois, ' + E(q.montant) + ' seraient atteints en ' + Math.ceil(q.montant / 2000) + ' mois.';
+      const n = Math.ceil(q.montant / ce.mensuelle);
+      return 'En mettant de côté ' + E(ce.mensuelle) + ' par mois (votre capacité d’épargne estimée), ' + E(q.montant) + ' seraient atteints en ' + n + ' mois.\nPour aller plus vite : chaque économie confirmée dans « Mes économies » raccourcit le délai. Dites « Je veux mettre ' + E(q.montant) + ' de côté pour … » pour suivre ce projet.';
+    }
+    if (type === 'comparaison') {
+      const j = auj(), cle = M.moisDe(j), [y, m] = cle.split('-').map(Number);
+      const prec = M.moisDe(M.iso(new Date(y, m - 2, 15)));
+      const a = M.resumeMois(d.flux, cle), b = M.resumeMois(d.flux, prec);
+      if (!b.nb) return 'Je n’ai pas d’opérations le mois dernier pour comparer. Importez le relevé du mois dernier.';
+      const jour = +j.slice(8, 10), jm = new Date(y, m, 0).getDate();
+      const out = ['Mois dernier : ' + E(b.sorties) + ' dépensés, ' + E(b.entrees) + ' reçus.', 'Ce mois-ci (au ' + jour + ') : ' + E(a.sorties) + ' dépensés, ' + E(a.entrees) + ' reçus.'];
+      if (jour < jm) out.push('À ce rythme, ce mois finirait vers ' + E(Math.round(a.sorties / jour * jm)) + ' de dépenses (' + (a.sorties / jour * jm > b.sorties ? 'plus' : 'moins') + ' que le mois dernier).');
+      const ecarts = Object.keys({ ...a.parRacine, ...b.parRacine }).map((k) => [k, (a.parRacine[k] || 0) - (b.parRacine[k] || 0)]).filter(([, v]) => Math.abs(v) >= 1000).sort((x, z) => Math.abs(z[1]) - Math.abs(x[1])).slice(0, 4);
+      if (ecarts.length) out.push('Plus grosses différences :\n' + ecarts.map(([k, v]) => '• ' + nomCat(k) + ' : ' + (v > 0 ? '+' : '−') + E(Math.abs(v))).join('\n'));
+      return out.join('\n');
+    }
+    if (type === 'par_jour') {
+      const j = auj(), a = M.resumeMois(d.flux, M.moisDe(j)), jour = +j.slice(8, 10);
+      const out = [];
+      if (a.nb) out.push('Ce mois-ci : ' + E(Math.round(a.sorties / jour)) + ' de dépenses par jour en moyenne (' + E(a.sorties) + ' en ' + jour + ' jours).');
+      if (c.moy.possible) out.push('Sur les 3 derniers mois, dépenses courantes (hors charges fixes) : ' + E(Math.round(c.moy.courantes / 30)) + ' par jour.');
+      const r = c.reste.reste, jm = new Date(+j.slice(0, 4), +j.slice(5, 7), 0).getDate();
+      if (Number.isFinite(r) && d.flux.length) out.push('Pour finir le mois sans découvert, il vous reste ' + E(Math.max(0, Math.round(r / Math.max(1, jm - jour + 1)))) + ' par jour jusqu’au ' + jm + '.');
+      return out.length ? out.join('\n') : 'Je n’ai pas encore de dépenses enregistrées. Importez un relevé bancaire (onglet Mon argent).';
+    }
+    if (type === 'point') {
+      const out = ['Le point sur votre situation :'];
+      if (c.revenus) out.push('• Revenus : ' + E(c.revenus) + ' par mois' + (c.sourceRev === 'mes_heures' ? ' (salaire estimé par Mes heures)' : ''));
+      if (P && !P.courant.vide) out.push('• Paie de ' + P.courant.nom + ' : ' + E(P.courant.net || 0) + ' net estimés pour ' + fmtH(P.courant.heures) + (P.courant.joursPrevus ? ' (planning compris)' : ''));
+      if (c.ch.total || c.mens) out.push('• Charges et crédits : ' + E(c.ch.total + c.mens) + ' par mois');
+      if (c.moy.possible) out.push('• Dépenses courantes : ' + E(c.moy.courantes) + ' par mois en moyenne');
+      if (d.flux.length && Number.isFinite(c.reste.reste)) out.push('• Il vous reste ' + E(c.reste.reste) + ' ce mois-ci');
+      const ce = c.revenus && c.moy.possible ? M.capaciteEpargne(c.revenus, c.ch.total + c.mens, c.moy.courantes) : null;
+      if (ce && ce.possible) out.push('• Capacité d’épargne : ' + E(ce.mensuelle) + ' par mois');
+      if (c.prev.possible) out.push('• Prévision : ' + (c.prev.risqueDecouvert ? 'risque de découvert le ' + dateFr(c.prev.premierSousSeuil) : 'pas de découvert prévu d’ici le ' + dateFr(c.prev.au)));
+      if (d.dettes.length) out.push('• Crédits : ' + E(d.dettes.reduce((s, x) => s + (x.capital || 0), 0)) + ' restant dus');
+      if (c.epargne && Number.isFinite(c.epargne.montant)) out.push('• Épargne disponible : ' + E(c.epargne.montant));
+      const dm = depensesPeriode('moyenne'), dp = dm.vide ? depensesPeriode('mois') : dm, top = parRacines(dp.par).slice(0, 2);
+      if (top.length) out.push('• Plus gros postes : ' + top.map(([p, v]) => nomCat(p) + ' (' + E(v) + ')').join(', '));
+      if (c.pistes.length) out.push('• Piste d’économie : ' + c.pistes[0].libelle);
+      if (P && P.prochains.length) out.push('• Prochain jour de travail : ' + dateFr(P.prochains[0].date) + ', ' + P.prochains[0].debut + ' – ' + P.prochains[0].fin);
+      const manque = etatInfos(c).filter((x) => !x.ok && !x.facultatif);
+      if (manque.length) out.push('Pour un point plus juste, il me manque : ' + manque.slice(0, 3).map((x) => x.titre.charAt(0).toLowerCase() + x.titre.slice(1)).join(' ; ') + '.');
+      return out.length > 1 ? out.join('\n') : 'Je n’ai encore presque rien sur vous. Demandez « Que dois-tu savoir de moi ? » pour commencer.';
+    }
+    if (type === 'libre') {
+      // Pas de règle exacte : on cherche le sujet le plus proche et on répond avec les chiffres qui s'y rapportent.
+      const t = q.texte || '';
+      const SUJETS = [
+        [/(compte|argent|sous|thune|fric).*(vide|zero|rien|plus rien|a sec|manque)|toujours (a decouvert|dans le rouge|fauche)|fin de mois difficile|je suis (fauche|a sec|dans le rouge)/, 'point', 'Regardons ensemble où va l’argent.'],
+        [/(gagne|revenu|salaire|paie).*(assez|suffisant|trop peu|pas assez)|assez pour vivre/, 'source', 'Voici vos revenus face à vos dépenses.'],
+        [/(salaire|paie|paye|heures|planning|travail|mission|agence)/, 'salaire', null],
+        [/(depense|achat|acheter|claque|sortie d argent)/, 'top', null],
+        [/(epargn|cote|livret|reserve)/, 'capacite', null],
+        [/(abonnement|forfait|netflix|spotify)/, 'abonnements', null],
+        [/(credit|dette|pret|rembours)/, 'dettes', null],
+        [/(econom|moins depenser|reduire)/, 'economies', null],
+        [/(decouvert|rouge|negatif|fin du mois)/, 'prevision', null],
+        [/(budget|situation|bilan|ou j en suis|ca va)/, 'point', null],
+      ];
+      for (const [re, ty, intro] of SUJETS) if (re.test(t)) {
+        let rep = repondreQuestion({ type: ty, periode: 'mois' });
+        if (ty === 'source' && c.revenus && (c.ch.total || c.moy.possible)) {
+          const dep = c.ch.total + c.mens + (c.moy.possible ? c.moy.courantes : 0);
+          rep = 'Revenus ' + E(c.revenus) + ' par mois, dépenses connues ' + E(dep) + ' par mois : ' + (c.revenus >= dep ? 'il reste ' + E(c.revenus - dep) + ', donc oui pour l’instant, mais gardez une marge.' : 'il manque ' + E(dep - c.revenus) + ' chaque mois : il faut réduire les dépenses ou augmenter les rentrées (aides, heures en plus).') + '\n\n' + rep;
+        }
+        return (intro ? intro + '\n' : 'Je réponds avec ce qui se rapproche le plus de votre question :\n') + rep;
+      }
+      return 'Je n’ai pas de réponse exacte à cette question. Je fonctionne avec des règles et vos chiffres, pas avec une intelligence artificielle. Essayez par exemple :\n• « Fais le point »\n• « D’où viennent tes chiffres ? »\n• « Combien je vais toucher ce mois-ci ? »\n• « Est-ce que je peux acheter un téléphone à 300 € ? »\n• « Combien je dépense par jour ? »\n• « C’est quoi un acompte ? »\nTapez « aide » pour tout voir.';
+    }
     if (type === 'reste') {
       const r = c.reste;
       return 'Il vous reste ' + E(r.reste) + ' ce mois-ci.\n' + r.hypotheses.join('\n')
@@ -519,7 +692,9 @@
       const tout = somme(dp.par);
       if (!tout) return 'Je n’ai pas encore de dépenses enregistrées pour le dire. Importez un relevé bancaire (onglet Mon argent) ou notez vos dépenses (« J’ai dépensé 65 € au supermarché hier »).';
       const top = parRacines(dp.par);
-      return 'Où part votre argent ' + dp.libelle + ' (' + E(tout) + ' au total) :\n' + top.slice(0, 6).map(([p, v]) => '• ' + nomCat(p) + ' : ' + E(v) + ' (' + pct(v, tout) + ')').join('\n')
+      const transf = somme(dp.par, 'epargne');
+      const noteTransf = transf >= tout * 0.15 ? '\nAttention : ' + E(transf) + ' sont partis vers un autre compte ou une épargne (Revolut, livret…). Je ne vois pas ce qui y est dépensé : importez aussi le relevé de ce compte pour un tableau complet.' : '';
+      return noteTransf.replace(/^\n/, '') + (noteTransf ? '\n\n' : '') + 'Où part votre argent ' + dp.libelle + ' (' + E(tout) + ' au total) :\n' + top.slice(0, 6).map(([p, v]) => '• ' + nomCat(p) + ' : ' + E(v) + ' (' + pct(v, tout) + ')').join('\n')
         + (top.length > 6 ? '\n• autres : ' + E(top.slice(6).reduce((s, [, v]) => s + v, 0)) : '') + '\nDemandez par exemple « Comment dépenser moins en ' + nomCat(top[0][0]).toLowerCase() + ' ? » pour des idées.';
     }
     if (type === 'abonnements') {
@@ -531,6 +706,9 @@
     }
     if (type === 'revenus') {
       const rv = d.recurrents.filter((x) => x.type === 'revenu');
+      if (c.sourceRev === 'mes_heures') return 'Revenus utilisés : ' + E(c.revenus) + ' par mois.\n• Salaire estimé par Mes heures : ' + E(c.salaireMH) + ' (moyenne des derniers mois)'
+        + rv.filter((x) => M.racineCat(x.categorie) !== 'salaire').map((x) => '\n• ' + x.libelle + ' (' + nomCat(x.categorie) + ') : ' + E(M.mensuel(x)) + '/mois').join('')
+        + '\nReçu ce mois-ci (enregistré) : ' + E(c.mois.entrees) + '.\nDemandez « Combien je vais toucher ce mois-ci ? » pour le détail de la paie.';
       return (rv.length ? 'Revenus réguliers : ' + E(c.ch.revenus) + ' par mois.\n' + rv.map((x) => '• ' + x.libelle + ' (' + nomCat(x.categorie) + ') : ' + E(M.mensuel(x)) + '/mois').join('\n') : 'Je ne connais pas encore vos revenus réguliers. Dites par exemple : « Je touche 1 580 € de salaire par mois ».')
         + '\nReçu ce mois-ci (enregistré) : ' + E(c.mois.entrees) + '.';
     }

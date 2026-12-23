@@ -94,6 +94,7 @@
       puericulture: ['Couches, puériculture', ['couches', 'lait bebe', 'puericulture']],
       vetements: ['Vêtements enfants', ['okaidi', 'vertbaudet']],
       argent_poche: ['Argent de poche', ['argent de poche']],
+      pension: ['Pension alimentaire', ['pension alimentaire']],
     } },
     animaux: { nom: 'Animaux', groupe: 'besoin', mots: ['chien', 'chat', 'animal', 'animaux'], sous: {
       nourriture: ['Nourriture, animalerie', ['croquettes', 'animalerie', 'maxi zoo', 'truffaut']],
@@ -131,7 +132,7 @@
       jeux_argent: ['Jeux d’argent', ['fdj', 'loto', 'pmu', 'paris sportifs', 'pari', 'betclic', 'winamax', 'unibet', 'grattage', 'euromillions']],
     } },
     banque: { nom: 'Banque, frais', groupe: 'besoin', mots: ['banque'], sous: {
-      frais: ['Frais bancaires', ['frais bancaires', 'frais de tenue', 'tenue de compte', 'commission']],
+      frais: ['Frais bancaires', ['frais bancaires', 'frais de tenue', 'tenue de compte', 'commission', 'frais retrait', 'fraisretrait', 'frais credit compte', 'frais nickel', 'frais de retrait', 'cotisation nickel']],
       agios: ['Agios, découvert', ['agios', 'interets debiteurs', 'commission d intervention']],
       carte: ['Cotisation carte', ['cotisation carte', 'cotisation cb']],
       incidents: ['Rejets, incidents', ['rejet de prelevement', 'incident', 'frais de rejet']],
@@ -147,6 +148,7 @@
       livret: ['Livret', ['livret a', 'ldds', 'lep', 'livret']],
       assurance_vie: ['Assurance vie', ['assurance vie']],
       placements: ['Placements', ['pea', 'bourse', 'crypto', 'scpi', 'plan epargne retraite']],
+      transfert: ['Vers un autre compte à moi', ['revolut', 'paypal', 'n26', 'wise', 'vers mon compte', 'compte secondaire']],
     } },
     autre: { nom: 'Autre', groupe: 'envie', mots: [], sous: {
       retrait: ['Retrait d’espèces', ['retrait', 'dab', 'distributeur', 'especes', 'liquide']],
@@ -155,7 +157,7 @@
     } },
     // ---- Rentrées d'argent ----
     salaire: { nom: 'Salaire', groupe: 'revenu', mots: [], sous: {
-      salaire: ['Salaire', ['salaire', 'paie', 'paye', 'fiche de paie', 'virement employeur']],
+      salaire: ['Salaire', ['salaire', 'paie', 'paye', 'fiche de paie', 'virement employeur', 'acompte']],
       primes: ['Primes, heures supplémentaires', ['prime', 'primes', 'heures sup', 'heures supplementaires', '13e mois', 'treizieme mois']],
       interim: ['Intérim, missions', ['interim', 'mission', 'manpower', 'adecco', 'randstad', 'synergie', 'start people', 'crit']],
       independant: ['Activité indépendante', ['facture', 'client', 'auto entrepreneur', 'micro entreprise']],
@@ -172,9 +174,10 @@
       remboursement: ['Remboursements', ['remboursement', 'rembourse', 'avoir', 'cpam', 'ameli', 'mutuelle']],
       vente: ['Ventes', ['vente', 'vendu', 'vinted', 'leboncoin', 'ebay']],
       loyers: ['Loyers perçus', ['loyer percu', 'locataire']],
+      pension: ['Pension alimentaire reçue', ['pension alimentaire', 'aripa']],
       cadeau: ['Argent reçu en cadeau', ['cadeau', 'etrennes']],
       interets: ['Intérêts, dividendes', ['interets', 'dividendes']],
-      virement: ['Virement reçu', ['virement recu', 'vir recu', 'virement de']],
+      virement: ['Virement reçu', ['virement recu', 'vir recu', 'virement de', 'credit compte par carte', 'rechargement']],
     } },
   };
 

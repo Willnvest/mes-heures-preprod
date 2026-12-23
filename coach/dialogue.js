@@ -115,6 +115,8 @@
 
   // ---------- Intentions ----------
   const QUESTION = /\?|^(combien|comment|pourquoi|quel|quelle|quels|quelles|est ce|ou |que |qu est|quoi|dois je|puis je|peux tu|pourrais tu|explique|c est quoi|sais tu|tu peux)/;
+  // Début de phrase interrogatif : jamais une saisie, même avec un montant (« D'où sort ce 1 880 € ? »).
+  const INTERROGATIF = /^(combien|comment|pourquoi|quel|quelle|quels|quelles|est ce|est il|ou |d ou|que |qu est|quoi|dois je|puis je|peux tu|pourrais tu|explique|c est quoi|sais tu|tu peux|tu as dit|tu dis|tu sais|as tu|ai je|vais je|suis je|serai je|a quoi|quand|qui )/;
   // Texte prêt pour les règles : minuscules sans accents, tirets et guillemets en espaces, fautes corrigées.
   const normaliser = (texte) => corrige(sansAccents(texte).replace(/[-–—«»"()]/g, ' ').trim().replace(/\s+/g, ' '));
   function intention(texte) {
@@ -138,6 +140,7 @@
     if (/^(bonjour|salut|hello|coucou|bonsoir|hey|yo)\b/.test(t)) return 'salutation';
     if (/^(merci|super|genial|top|cool|parfait|bravo)\b/.test(t)) return 'merci';
     if (q) return 'faq';  // définition demandée (après les questions sur vos chiffres, avant la saisie)
+    if (INTERROGATIF.test(t) || (/\?\s*$/.test(t) && !/^(j ai|je |mon |ma |mes |hier|aujourd)/.test(t))) return 'question_libre';
     if (/(je dois|credit|pret|dette|emprunt|rembourse)/.test(t) && !/(j ai (paye|depense))/.test(t)) return 'dette';
     if (/(je veux|objectif|mettre de cote|economiser pour|projet)/.test(t)) return 'objectif';
     if (/(chaque mois|tous les mois|par mois|mensuel|abonne|abonnement|prelevement|par an|chaque annee|par semaine|chaque semaine)/.test(t)) return 'recurrent';
@@ -156,6 +159,22 @@
     return 'mois';
   }
   function question(t) {
+    // D'où viennent les chiffres (« d'où sort ce 1 880 € ? », « comment tu connais mon revenu ? »)
+    if (/(d ou (sort|sortent|vient|viennent|tu (sors|tiens|sais))|comment (tu (connais|sais|as su|calcules?|trouves?)|connais tu|sais tu|as tu (su|trouve|calcule))|pourquoi tu (dis|as dit)|tu as dit|tu dis que|c est quoi ce (chiffre|montant)|ou as tu (vu|trouve|pris)|sur quoi tu te bases|ca vient d ou|tu te bases sur)/.test(t)) return { type: 'source' };
+    // MES HEURES : salaire estimé, heures, planning
+    if (/(planning|prochain(e)?s? (poste|mission|journee|service|jour de travail)|quand (je|est ce que je) travaille|mes prochains? jours|je bosse quand|mes horaires)/.test(t)) return { type: 'planning' };
+    const mt = t.match(/(\d[\d\s]*(?:[.,]\d{1,2})?)\s*(€|euros?)/);
+    if (/combien d heures/.test(t) && /(gagner|toucher|avoir|payer|pour|atteindre)/.test(t) && mt) return { type: 'heures_pour', montant: Math.round(parseFloat(mt[1].replace(/\s/g, '').replace(',', '.')) * 100) };
+    if (/(mon salaire|ma paie|ma paye|mon net|mon brut|ma fiche de paie|combien (je vais|vais je|je devrais|devrais je|je vais etre) (toucher|gagner|etre paye|recevoir)|combien (je|j) (gagne|touche|ai gagne|ai touche)|combien d heures|mes heures|heures (travaillees|ce mois|faites|pointees)|j ai (fait|travaille) combien|prochaine paie|prochain salaire|salaire (de ce mois|du mois|estime|prevu)|mes (revenus|gains) (de|ce) mois)/.test(t)) return { type: 'salaire', periode: /mois dernier|mois precedent/.test(t) ? 'mois_dernier' : /mois prochain/.test(t) ? 'mois_prochain' : 'mois' };
+    // Achat envisagé : « est-ce que je peux m'acheter un téléphone à 300 € ? »
+    if (/(je peux (me permettre|m acheter|acheter|depenser|me payer|prendre)|puis je (me permettre|m acheter|acheter|depenser|me payer)|est ce que je peux (me permettre|m acheter|acheter|depenser|me payer|prendre)|ai je les moyens|j ai les moyens|c est raisonnable|ca passe (si|pour))/.test(t) && mt) return { type: 'permettre', montant: Math.round(parseFloat(mt[1].replace(/\s/g, '').replace(',', '.')) * 100) };
+    // Objectif dans le temps : « en combien de temps je peux mettre 1 000 € de côté ? »
+    if (/(en combien de temps|combien de temps|quand (pourrai je|est ce que je pourrai|vais je pouvoir))/.test(t) && mt) return { type: 'delai', montant: Math.round(parseFloat(mt[1].replace(/\s/g, '').replace(',', '.')) * 100) };
+    // Comparaison avec le mois précédent
+    if (/(plus|moins) (que|qu) (le mois (dernier|precedent)|avant)|par rapport au mois (dernier|precedent)|compar(e|er|aison) .*mois|evolution|ca augmente|j ai depense plus/.test(t)) return { type: 'comparaison' };
+    if (/(frais bancaires|frais de (banque|retrait|tenue)|agios|commissions?) .*(combien|paye|payes|coute)|combien .*(frais bancaires|frais de banque|frais de retrait)/.test(t)) return { type: 'depenses', categorie: 'banque', periode: periodeDe(t) };
+    if (/(par jour|chaque jour|quotidien)/.test(t) && /(depense|budget|combien)/.test(t)) return { type: 'par_jour' };
+    if (/(resume|recapitulatif|recap|point complet|fais (le|un) point|vue d ensemble|ou j en suis|comment ca va (financierement|niveau argent)|tableau de bord)/.test(t)) return { type: 'point' };
     if (/(qui es tu|tu es qui|t es qui|es tu (une|un) (ia|intelligence|robot|humain)|tu es (une|un) (ia|robot))/.test(t)) return { type: 'quiestu' };
     if (/(que doi[st]? tu savoir|savoir (de|sur) moi|ce que tu dois savoir|qu est ce que tu dois savoir|de quoi (as|aurais) tu besoin|qu est ce qu il te faut|que te faut il|que dois je te dire|quelles? (infos|informations)|que veux tu savoir|qu as tu besoin|tu as besoin de quoi|il te manque quoi|qu est ce qui te manque)/.test(t)) return { type: 'besoin_infos' };
     if (/(comment|ou) .*(importer|ajouter|envoyer|charger|scanner|photographier).*(releve|fichier|pdf|photo|document|banque)|importer (un|mon) releve/.test(t)) return { type: 'tuto', sujet: 'import' };
@@ -216,6 +235,11 @@
     if (etat.attente) {
       const a = etat.attente;
       if (it === 'non') return { reponse: 'D’accord, je n’enregistre rien.', etat: creer() };
+      const nt = normaliser(texte);
+      if (it !== 'oui' && (INTERROGATIF.test(nt) || /\?\s*$/.test(nt))) {
+        const r = repondre(creer(), texte, contexte);
+        return { ...r, reponse: r.reponse === null ? null : 'Je laisse de côté l’enregistrement en cours.\n' + r.reponse, prefixe: 'Je laisse de côté l’enregistrement en cours.' };
+      }
       if (a.manque) {
         const complete = completer(a.action, a.manque, texte, auj);
         if (complete.erreur) return { reponse: complete.erreur + ' ' + a.question, etat };
@@ -243,7 +267,8 @@
       case 'tuto': { const q = question(normaliser(texte)); return { reponse: C.TUTO[q.sujet], etat: { attente: null, sujet: q.sujet === 'economies' ? 'economies' : etat.sujet } }; }
       case 'faq': { const q = question(normaliser(texte)); return { reponse: C.FAQ[q.cle].texte, etat: { attente: null, sujet: 'faq' } }; }
       case 'conseil': { const q = question(normaliser(texte)); return { reponse: null, demande: { type: 'conseil', categorie: q.categorie }, etat: { attente: null, sujet: 'economies' } }; }
-      case 'top': case 'abonnements': case 'revenus': case 'dettes': case 'capacite': case 'depenses': {
+      case 'top': case 'abonnements': case 'revenus': case 'dettes': case 'capacite': case 'depenses':
+      case 'source': case 'planning': case 'salaire': case 'heures_pour': case 'permettre': case 'delai': case 'comparaison': case 'par_jour': case 'point': {
         const q = question(normaliser(texte));
         return { reponse: null, demande: q, etat: { attente: null, sujet: q.type } };
       }
@@ -258,6 +283,12 @@
       }
       case 'dette': return proposer(analyserDette(texte), auj);
       case 'objectif': return proposer(analyserObjectif(texte, auj), auj);
+      case 'question_libre': {
+        const f = C.chercher(normaliser(texte));
+        if (f && f.score >= 1) return { reponse: 'Si votre question porte sur « ' + C.FAQ[f.cle].titre + ' » :\n' + C.FAQ[f.cle].texte, etat: { attente: null, sujet: f.cle } };
+        // Pas de règle exacte : on répond avec ce qui touche au sujet, sans jamais rien enregistrer.
+        return { reponse: null, demande: { type: 'libre', texte: normaliser(texte), sujet: etat.sujet || null }, etat };
+      }
       default: {
         // Dernière chance : un sujet proche dans les explications.
         const f = C.chercher(corrige(sansAccents(texte)));
