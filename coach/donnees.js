@@ -44,6 +44,8 @@
     async effacer(conf, exemple) { if (!exemple && conf !== 'EFFACER') throw new Error(erreur('CONFIRMATION')); let n = 0; for (const k of Object.keys(memo.tables)) { const av = memo.tables[k].length; memo.tables[k] = memo.tables[k].filter((x) => exemple && !x.essai); n += av - memo.tables[k].length; } return { lignes_effacees: n }; },
     async journal() { return [{ at: new Date().toISOString(), action: 'ouverture', objet: null }]; },
     async validerCode() { return true; },
+    async iaEtat() { return null; }, // ni IA ni paiement en démonstration : rien n'est simulé
+    async abonnement() { return null; },
     // Heures FICTIVES pour la démonstration : 4 mois de postes de 7 h en semaine, et 2 semaines à venir.
     async heures() {
       if (typeof defaultPayParams !== 'function') return null;
@@ -59,6 +61,13 @@
   };
 
   // ---------- Serveur ----------
+  // Appel d'une fonction serveur : renvoie sa réponse, ou { refus } (jamais d'exception pour un refus).
+  async function appeler(nom, corps) {
+    const { data, error } = await sb.functions.invoke(nom, { body: corps });
+    if (!error) return data || { refus: 'vide' };
+    try { const j = await error.context.json(); if (j && j.refus) return { refus: j.refus }; } catch (e) { /* réponse illisible */ }
+    return { refus: 'indisponible' };
+  }
   const serveurApi = {
     mode: 'serveur',
     async session() {
@@ -94,6 +103,18 @@
     async exporter() { return verifier(await sb.rpc('mc_exporter')); },
     async effacer(conf, exemple) { return verifier(await sb.rpc('mc_effacer', { p_confirmation: conf || null, p_seulement_exemple: !!exemple })); },
     async journal() { return verifier(await sb.rpc('mc_journal_lire', { p_limite: 50 })); },
+    // IA et abonnement (migration 02). Pas installés sur le serveur → null : le coach fonctionne avec ses règles.
+    async iaEtat() { const r = await sb.rpc('mc_ia_etat'); return r.error ? null : r.data; },
+    async iaRegler(v) { return verifier(await sb.rpc('mc_ia_regler', { p_active: !!v })); },
+    async iaDemander(corps) { return appeler('coach-ia', corps); },
+    async abonnement() { const r = await sb.rpc('mc_mon_abonnement'); return r.error ? null : r.data; },
+    async paiement(action) {
+      const r = await appeler('coach-paiement', { action });
+      if (r.refus) return r;
+      // La page de paiement est toujours celle de Stripe : toute autre adresse est refusée.
+      if (!/^https:\/\/(checkout|billing)\.stripe\.com\//.test(r.url || '')) return { refus: 'ADRESSE' };
+      return r;
+    },
     // Données de MES HEURES de la personne connectée (lecture seule) : d'abord celles de ce téléphone,
     // à condition qu'elles appartiennent bien à ce compte ; sinon sa propre ligne du compte (protégée côté serveur).
     async heures() {

@@ -119,9 +119,13 @@
   const INTERROGATIF = /^(combien|comment|pourquoi|quel|quelle|quels|quelles|est ce|est il|ou |d ou|que |qu est|quoi|dois je|puis je|peux tu|pourrais tu|explique|c est quoi|sais tu|tu peux|tu as dit|tu dis|tu sais|as tu|ai je|vais je|suis je|serai je|a quoi|quand|qui )/;
   // Texte prêt pour les règles : minuscules sans accents, tirets et guillemets en espaces, fautes corrigées.
   const normaliser = (texte) => corrige(sansAccents(texte).replace(/[-–—«»"()]/g, ' ').trim().replace(/\s+/g, ' '));
+  // Personne en détresse : passe avant tout le reste, sans IA ni réseau. « En finir avec mes dettes » n'est pas concerné.
+  const DETRESSE = /suicid|\bme (tuer|pendre|foutre en l air)\b|\bme faire du mal\b|fin a (mes jours|ma vie)|(envie|veux|voudrais|prefere|prefererais) (de )?(mourir|crever|disparaitre)|(plus|pas) (envie de|la force de|le courage de) (vivre|continuer a vivre)|\ben finir\b(?! avec (?!la vie|tout|moi))/;
+  const SECOURS = 'Ce que vous vivez a l’air très dur, et votre vie compte bien plus que l’argent.\n\nAppelez maintenant le 3114 : c’est gratuit, ouvert jour et nuit, et des professionnels vous écoutent sans juger. Si vous êtes en danger immédiat, appelez le 15 ou le 112. Si vous le pouvez, ne restez pas seul(e) : prévenez un proche.\n\nLes problèmes d’argent ont des solutions, même quand on n’en voit plus. On les regardera ensemble quand vous serez en sécurité.';
   function intention(texte) {
     const t = normaliser(texte);
     if (!t) return 'vide';
+    if (DETRESSE.test(t)) return 'detresse';
     // Une phrase avec un montant qui n'est pas une question sert à noter quelque chose : pas de question ici.
     const aMontant = montant(texte).etat === 'ok';
     const q = aMontant && !QUESTION.test(t) ? null : question(t);
@@ -170,6 +174,8 @@
     if (/(je peux (me permettre|m acheter|acheter|depenser|me payer|prendre)|puis je (me permettre|m acheter|acheter|depenser|me payer)|est ce que je peux (me permettre|m acheter|acheter|depenser|me payer|prendre)|ai je les moyens|j ai les moyens|c est raisonnable|ca passe (si|pour))/.test(t) && mt) return { type: 'permettre', montant: Math.round(parseFloat(mt[1].replace(/\s/g, '').replace(',', '.')) * 100) };
     // Objectif dans le temps : « en combien de temps je peux mettre 1 000 € de côté ? »
     if (/(en combien de temps|combien de temps|quand (pourrai je|est ce que je pourrai|vais je pouvoir))/.test(t) && mt) return { type: 'delai', montant: Math.round(parseFloat(mt[1].replace(/\s/g, '').replace(',', '.')) * 100) };
+    // Transferts entre ses propres comptes (« combien me coûtent mes transferts ? », « combien j'ai envoyé vers Revolut ? »)
+    if (/(transferts?|entre mes comptes|vers mon autre compte|(vers|sur|depuis|de) (revolut|n26|wise))/.test(t) && /(combien|coute|frais|total|quel|liste|mes transferts)/.test(t)) return { type: 'transferts', periode: periodeDe(t) };
     // Comparaison avec le mois précédent
     if (/(plus|moins) (que|qu) (le mois (dernier|precedent)|avant)|par rapport au mois (dernier|precedent)|compar(e|er|aison) .*mois|evolution|ca augmente|j ai depense plus/.test(t)) return { type: 'comparaison' };
     if (/(frais bancaires|frais de (banque|retrait|tenue)|agios|commissions?) .*(combien|paye|payes|coute)|combien .*(frais bancaires|frais de banque|frais de retrait)/.test(t)) return { type: 'depenses', categorie: 'banque', periode: periodeDe(t) };
@@ -230,6 +236,7 @@
   function repondre(etat, texte, contexte) {
     const auj = (contexte && contexte.aujourdhui) || M.iso(new Date());
     const it = intention(texte);
+    if (it === 'detresse') return { reponse: SECOURS, etat: creer() };
 
     // 1. Une proposition attend une confirmation ou un complément.
     if (etat.attente) {
@@ -268,7 +275,7 @@
       case 'faq': { const q = question(normaliser(texte)); return { reponse: C.FAQ[q.cle].texte, etat: { attente: null, sujet: 'faq' } }; }
       case 'conseil': { const q = question(normaliser(texte)); return { reponse: null, demande: { type: 'conseil', categorie: q.categorie }, etat: { attente: null, sujet: 'economies' } }; }
       case 'top': case 'abonnements': case 'revenus': case 'dettes': case 'capacite': case 'depenses':
-      case 'source': case 'planning': case 'salaire': case 'heures_pour': case 'permettre': case 'delai': case 'comparaison': case 'par_jour': case 'point': {
+      case 'source': case 'planning': case 'salaire': case 'heures_pour': case 'permettre': case 'delai': case 'comparaison': case 'par_jour': case 'point': case 'transferts': {
         const q = question(normaliser(texte));
         return { reponse: null, demande: q, etat: { attente: null, sujet: q.type } };
       }
@@ -299,7 +306,10 @@
   }
 
   function analyserFlux(texte, sens, auj) {
-    const m = montant(texte), d = dateDe(texte, auj), cat = categorie(texte);
+    const m = montant(texte), d = dateDe(texte, auj);
+    // « J'ai viré 50 € de Revolut vers Nickel » : l'argent revient sur le compte suivi.
+    if (K.estTransfert(categorie(texte, 'sortie')) && /\b(de|depuis) (mon compte )?(revolut|n26|wise)\b/.test(sansAccents(texte))) sens = 'entree';
+    const cat = categorie(texte);
     return { type: 'flux', donnees: { sens, montant: m.etat === 'ok' ? m.valeur : null, jour: d === null ? auj : d, dateDonnee: d !== null,
       categorie: sens === 'entree' ? (categorie(texte, 'entree') || 'autres_revenus') : (cat || null),
       libelle: libelle(texte), statut: 'reel', source: 'conversation' }, montantAmbigu: m.etat === 'ambigu' ? m.valeurs : null };
@@ -417,6 +427,7 @@
     const d = a.donnees;
     if (a.type === 'flux') {
       const quand = d.dateDonnee ? 'le ' + dateLisible(d.jour) : 'aujourd’hui (' + dateLisible(d.jour) + ')';
+      if (K.estTransfert(d.categorie)) return 'Transfert entre vos comptes de ' + M.euros(d.montant) + ', « ' + K.nom(d.categorie, true) + ' », ' + quand + '. Ce n’est ni une dépense ni un revenu : je ne le compte pas dans votre budget. S’il y a eu des frais, notez-les à part (« 1 € de frais de transfert »).';
       return d.sens === 'sortie'
         ? 'Dépense de ' + M.euros(d.montant) + ', catégorie « ' + nomCat(d.categorie) + ' »' + (d.libelle ? ' (' + d.libelle + ')' : '') + ', ' + quand + '.'
         : 'Rentrée d’argent de ' + M.euros(d.montant) + ', « ' + nomCat(d.categorie) + ' »' + (d.libelle ? ' (' + d.libelle + ')' : '') + ', ' + quand + ', comptée comme reçue.';

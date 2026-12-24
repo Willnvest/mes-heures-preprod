@@ -129,10 +129,11 @@
     habitudes: { nom: 'Tabac, alcool, jeux d’argent', groupe: 'envie', mots: [], sous: {
       tabac: ['Tabac, vapotage', ['tabac', 'cigarettes', 'cigarette', 'vape', 'vapoteuse', 'e liquide', 'buraliste']],
       alcool: ['Alcool', ['alcool', 'biere', 'bieres', 'vin', 'apero', 'whisky', 'rhum']],
-      jeux_argent: ['Jeux d’argent', ['fdj', 'loto', 'pmu', 'paris sportifs', 'pari', 'betclic', 'winamax', 'unibet', 'grattage', 'euromillions']],
+      jeux_argent: ['Jeux d’argent', ['fdj', 'loto', 'pmu', 'paris sportifs', 'pari sportif', 'betclic', 'winamax', 'unibet', 'grattage', 'euromillions']],
     } },
     banque: { nom: 'Banque, frais', groupe: 'besoin', mots: ['banque'], sous: {
-      frais: ['Frais bancaires', ['frais bancaires', 'frais de tenue', 'tenue de compte', 'commission', 'frais retrait', 'fraisretrait', 'frais credit compte', 'frais nickel', 'frais de retrait', 'cotisation nickel']],
+      frais: ['Frais bancaires', ['frais bancaires', 'frais de tenue', 'tenue de compte', 'commission', 'frais retrait', 'fraisretrait', 'frais nickel', 'frais de retrait', 'cotisation nickel']],
+      frais_transfert: ['Frais de transfert entre comptes', ['frais credit compte', 'frais de transfert', 'frais transfert', 'frais de virement', 'frais virement', 'frais rechargement', 'frais de rechargement']],
       agios: ['Agios, découvert', ['agios', 'interets debiteurs', 'commission d intervention']],
       carte: ['Cotisation carte', ['cotisation carte', 'cotisation cb']],
       incidents: ['Rejets, incidents', ['rejet de prelevement', 'incident', 'frais de rejet']],
@@ -148,7 +149,7 @@
       livret: ['Livret', ['livret a', 'ldds', 'lep', 'livret']],
       assurance_vie: ['Assurance vie', ['assurance vie']],
       placements: ['Placements', ['pea', 'bourse', 'crypto', 'scpi', 'plan epargne retraite']],
-      transfert: ['Vers un autre compte à moi', ['revolut', 'paypal', 'n26', 'wise', 'vers mon compte', 'compte secondaire']],
+      transfert: ['Vers un autre compte à moi', ['revolut', 'n26', 'wise', 'vers mon compte', 'vers mon autre compte', 'compte secondaire']],
     } },
     autre: { nom: 'Autre', groupe: 'envie', mots: [], sous: {
       retrait: ['Retrait d’espèces', ['retrait', 'dab', 'distributeur', 'especes', 'liquide']],
@@ -177,7 +178,8 @@
       pension: ['Pension alimentaire reçue', ['pension alimentaire', 'aripa']],
       cadeau: ['Argent reçu en cadeau', ['cadeau', 'etrennes']],
       interets: ['Intérêts, dividendes', ['interets', 'dividendes']],
-      virement: ['Virement reçu', ['virement recu', 'vir recu', 'virement de', 'credit compte par carte', 'rechargement']],
+      virement: ['Virement reçu', ['virement recu', 'vir recu', 'virement de']],
+      transfert: ['Depuis un autre compte à moi', ['credit compte par carte', 'rechargement', 'revolut', 'n26', 'wise', 'depuis mon compte', 'depuis mon autre compte', 'compte secondaire']],
     } },
   };
 
@@ -218,8 +220,23 @@
     }
     return INDEX;
   }
+  // Transfert entre ses propres comptes : l'argent change de place, ce n'est ni une dépense ni un revenu.
+  const TRANSFERTS = ['epargne.transfert', 'autres_revenus.transfert'];
+  const estTransfert = (c) => TRANSFERTS.includes(c);
+  const BANQUES = '(?:revolut|n26|wise)';
   function reconnaitre(texte, sens) {
     const t = ' ' + sansAccents(texte) + ' ';
+    let c = chercher(t, sens);
+    if (sens !== 'entree' && c !== null && estTransfert(c)) {
+      if (/\b(frais|commissions?)\b/.test(t)) return 'banque.frais_transfert';
+      // « 20 € chez Lidl avec ma carte Revolut » est un achat, pas un transfert.
+      c = chercher(t.replace(new RegExp('\\b(?:avec|par|sur|depuis|via)\\s+(?:ma |mon |la |le )?(?:carte |compte )?' + BANQUES + '\\b', 'g'), ' '), sens) || c;
+    }
+    // « VIREMENT DE REVOLUT » : le nom de l'autre compte compte plus que « virement de ».
+    if (sens === 'entree' && c === 'autres_revenus.virement' && new RegExp('\\b' + BANQUES + '\\b').test(t)) return 'autres_revenus.transfert';
+    return c;
+  }
+  function chercher(t, sens) {
     let meilleur = null, long = 0;
     for (const e of index()) {
       const rev = estRevenu(e.cle);
@@ -240,6 +257,6 @@
     return null;
   }
 
-  const API = { ARBRE: C, parent, existe, groupe, estRevenu, nom, liste, reconnaitre, parNom, sansAccents };
+  const API = { ARBRE: C, parent, existe, groupe, estRevenu, estTransfert, nom, liste, reconnaitre, parNom, sansAccents };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else racine.MCCategories = API;
 })(typeof self !== 'undefined' ? self : this);

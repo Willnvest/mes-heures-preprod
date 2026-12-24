@@ -69,11 +69,19 @@
   const racineCat = (c) => String(c || 'autre').split('.')[0];
   const dansCat = (c, cible) => { c = String(c || 'autre'); return c === cible || c.startsWith(cible + '.'); };
 
+  // Transfert entre deux comptes de la même personne : ni dépense, ni revenu (les frais, eux, sont une dépense : « banque »).
+  const TRANSFERTS = ['epargne.transfert', 'autres_revenus.transfert'];
+  const estTransfert = (x) => TRANSFERTS.includes(String((x && x.categorie) || ''));
+
   // ---------- Mois ----------
   function resumeMois(flux, mois) {
-    const r = { mois, entrees: 0, sorties: 0, entreesEstimees: 0, sortiesPrevues: 0, parCategorie: {}, parRacine: {}, nb: 0, sources: [] };
+    const r = { mois, entrees: 0, sorties: 0, entreesEstimees: 0, sortiesPrevues: 0, parCategorie: {}, parRacine: {}, nb: 0, sources: [], transferts: { sortis: 0, entres: 0, nb: 0 } };
     for (const f of flux || []) {
       if (moisDe(f.jour) !== mois) continue;
+      if (estTransfert(f)) {
+        if (f.statut === 'estime' || f.statut === 'prevu') continue;
+        r.transferts.nb++; r.transferts[f.sens === 'entree' ? 'entres' : 'sortis'] += f.montant; continue;
+      }
       if (f.statut === 'estime') { if (f.sens === 'entree') r.entreesEstimees += f.montant; continue; }
       if (f.statut === 'prevu') { if (f.sens === 'sortie') r.sortiesPrevues += f.montant; continue; }
       r.nb++; r.sources.push(f.id);
@@ -88,7 +96,7 @@
   }
 
   function chargesMensuelles(recurrents) {
-    const actifs = (recurrents || []).filter((r) => r.actif !== false);
+    const actifs = (recurrents || []).filter((r) => r.actif !== false && !estTransfert(r));
     const somme = (t) => actifs.filter((r) => t.includes(r.type)).reduce((s, r) => s + mensuel(r), 0);
     return {
       revenus: somme(['revenu']), revenusReguliers: actifs.filter((r) => r.type === 'revenu' && r.regulier !== false).reduce((s, r) => s + mensuel(r), 0),
@@ -113,7 +121,7 @@
     const debut = mois + '-01', fin = iso(new Date(y, mm, 0));
     let aVenir = 0, nonSaisies = 0, revenusAVenir = 0, revenusNonConfirmes = 0; const detail = [];
     for (const r of recurrents || []) {
-      if (r.actif === false) continue;
+      if (r.actif === false || estTransfert(r)) continue;
       for (const d of echeances(r, debut, fin)) {
         const passe = d <= aujourdhui;
         if (passe && retrouvee(r, flux, mois)) continue;
@@ -128,10 +136,11 @@
     }
     const reste = m.entrees - m.sorties - aVenir - nonSaisies;
     const hyp = ['Seules les opérations enregistrées comptent comme reçues ou payées.'];
+    if (m.transferts.nb) hyp.push('Transferts entre vos comptes, non comptés : ' + euros(m.transferts.sortis) + ' envoyés, ' + euros(m.transferts.entres) + ' revenus. L’argent change de place, mais ce que vous dépensez depuis l’autre compte n’apparaît que si vous importez aussi son relevé.');
     if (nonSaisies) hyp.push(euros(nonSaisies) + ' de charges régulières dont la date est passée n’ont pas été retrouvées dans vos opérations : je les considère comme payées.');
     if (revenusNonConfirmes) hyp.push(euros(revenusNonConfirmes) + ' de revenus attendus ne sont pas encore enregistrés comme reçus : ils ne sont pas comptés.');
     if (revenusAVenir) hyp.push(euros(revenusAVenir) + ' de revenus sont attendus d’ici la fin du mois : non comptés tant qu’ils ne sont pas reçus.');
-    return { mois, recu: m.entrees, depense: m.sorties, chargesAVenir: aVenir, chargesPasseesNonSaisies: nonSaisies, revenusAVenir, revenusNonConfirmes,
+    return { mois, recu: m.entrees, depense: m.sorties, transferts: m.transferts, chargesAVenir: aVenir, chargesPasseesNonSaisies: nonSaisies, revenusAVenir, revenusNonConfirmes,
       reste, resteAvecRevenusAttendus: reste + revenusAVenir + revenusNonConfirmes, estimationsNonComptees: m.entreesEstimees, detail, hypotheses: hyp };
   }
 
@@ -303,7 +312,7 @@
   // ---------- Analyse ----------
   function anomalies(flux, aujourdhui) {
     const out = [];
-    const sorties = (flux || []).filter((f) => f.sens === 'sortie' && f.statut !== 'prevu' && f.statut !== 'estime');
+    const sorties = (flux || []).filter((f) => f.sens === 'sortie' && f.statut !== 'prevu' && f.statut !== 'estime' && !estTransfert(f));
     const mois = moisDe(aujourdhui);
     // 1. Dépense nettement supérieure à l'habitude de sa catégorie (au moins 3 dépenses passées pour comparer).
     const parCat = {};
@@ -323,8 +332,12 @@
     // 3. Frais bancaires.
     const frais = sorties.filter((f) => racineCat(f.categorie) === 'banque' && moisDe(f.jour) === mois).reduce((s, f) => s + f.montant, 0);
     if (frais > 0) out.push({ type: 'frais_bancaires', montant: frais, message: euros(frais) + ' de frais bancaires ce mois-ci. Certains peuvent être contestés ou évités.' });
+    // 4. Frais payés pour déplacer son propre argent.
+    const ft = fraisTransfert(flux, mois);
+    if (ft > 0) out.push({ type: 'frais_transfert', montant: ft, message: euros(ft) + ' de frais ce mois-ci pour déplacer de l’argent entre vos comptes. Un virement bancaire (IBAN) est souvent moins cher qu’un rechargement par carte : vérifiez les tarifs de vos deux comptes.' });
     return out;
   }
+  const fraisTransfert = (flux, mois) => (flux || []).filter((f) => f.sens === 'sortie' && f.categorie === 'banque.frais_transfert' && f.statut !== 'prevu' && f.statut !== 'estime' && moisDe(f.jour) === mois).reduce((s, f) => s + f.montant, 0);
   // Pistes d'économies : jamais « inutile » sans confirmation de la personne.
   const GROUPES = { streaming_video: /netflix|disney|prime ?video|canal|ocs|paramount|apple ?tv|max\b/i, musique: /spotify|deezer|apple ?music|youtube ?music|qobuz/i, stockage: /icloud|google ?one|dropbox|onedrive/i };
   function pistesEconomies(recurrents, flux, aujourdhui) {

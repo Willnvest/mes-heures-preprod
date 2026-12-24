@@ -13,7 +13,7 @@
   const nomCat = (c) => K.nom(c || 'autre');
   const nomMois = (mm) => new Date(Number(mm.slice(0, 4)), Number(mm.slice(5, 7)) - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
 
-  const S = { vue: 'chargement', onglet: 'argent', etat: null, d: null, chat: [], conv: D.creer(), journal: null, importe: null, importProgres: '', offres: [], occupe: false, erreur: null, budgetDettes: '' };
+  const S = { vue: 'chargement', onglet: 'argent', etat: null, d: null, chat: [], conv: D.creer(), journal: null, importe: null, importProgres: '', offres: [], ia: null, abo: null, iaEnCours: false, occupe: false, erreur: null, budgetDettes: '' };
 
   function toast(msg, ko) { const t = $('#toast'); t.textContent = msg; t.className = 'on' + (ko ? ' ko' : ''); clearTimeout(toast.h); toast.h = setTimeout(() => { t.className = ''; }, 4200); }
 
@@ -29,6 +29,7 @@
   }
   async function entrer() {
     S.etat = await api.etat();
+    [S.ia, S.abo] = await Promise.all([api.iaEtat(), api.abonnement()].map((p) => p.catch(() => null)));
     if (!S.etat.acces) { S.vue = 'ferme'; return afficher(); }
     S.d = await api.charger();
     S.paie = await chargerPaie();
@@ -106,7 +107,7 @@
       const e = S.etat || {};
       main.innerHTML = e.administrateur && !e.actif
         ? `<section class="carte"><h2>MONEY COACH est éteint</h2><p>Le module est installé mais coupé. Vous seul (administrateur avec double authentification) pouvez l’allumer. Personne d’autre n’y aura accès.</p><div class="rangee"><button class="btn" data-a="allumer">Allumer MONEY COACH</button></div></section>`
-        : `<section class="carte"><h2>Accès réservé</h2><p>MONEY COACH est en bêta privée et n’est pas ouvert à ce compte.</p><p class="petit">Administrateur : connectez-vous avec la double authentification.</p></section>`;
+        : `<section class="carte"><h2>Accès réservé</h2><p>MONEY COACH est en bêta privée et n’est pas ouvert à ce compte.</p><p class="petit">Administrateur : connectez-vous avec la double authentification.</p></section>` + vueAbonnement();
       return;
     }
     document.querySelectorAll('#onglets button').forEach((b) => { if (b.dataset.onglet === S.onglet) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
@@ -134,6 +135,7 @@
     let html = `<section class="carte"><h2>Reste disponible ce mois-ci</h2>
       <p class="gros ${r.reste < 0 ? 'neg' : ''}">${E(r.reste)}</p>
       <ul class="lignes">${ligne('Reçu (enregistré)', E(r.recu))}${ligne('Dépensé (enregistré)', '− ' + E(r.depense))}
+      ${r.transferts.nb ? ligne('<span class="petit">Transferts entre vos comptes, non comptés</span>', '<span class="petit">' + E(r.transferts.sortis) + ' envoyés<br>' + E(r.transferts.entres) + ' revenus</span>') : ''}
       ${r.chargesAVenir ? ligne('Charges régulières à venir', '− ' + E(r.chargesAVenir)) : ''}${r.chargesPasseesNonSaisies ? ligne('Charges passées non retrouvées', '− ' + E(r.chargesPasseesNonSaisies)) : ''}
       ${r.revenusAVenir + r.revenusNonConfirmes ? ligne('<span class="petit">Revenus attendus, non comptés</span>', '<span class="petit">' + E(r.revenusAVenir + r.revenusNonConfirmes) + '</span>') : ''}
       ${r.estimationsNonComptees ? ligne('<span class="petit">Estimations, non comptées</span>', '<span class="petit">' + E(r.estimationsNonComptees) + '</span>') : ''}</ul>${hyp(r.hypotheses)}</section>`;
@@ -186,7 +188,7 @@
     const derniers = [...d.flux].sort((a, b) => (a.jour < b.jour ? 1 : -1)).slice(0, 15);
     html += `<section class="carte"><h2>Dernières opérations</h2>${derniers.length ? '<ul class="lignes">' + derniers.map((f) => ligne(
       `${esc(f.libelle || nomCat(f.categorie))}<br><span class="petit">${dateFr(f.jour)} · ${esc(nomCat(f.categorie))}${f.statut === 'estime' ? ' · <span class="badge att">estimation</span>' : ''}${f.essai ? ' · <span class="badge gris">exemple</span>' : ''}</span>`,
-      `<span class="${f.sens === 'entree' ? 'pos' : ''}">${f.sens === 'entree' ? '+' : '−'} ${E(f.montant)}</span>`,
+      `<span class="${f.sens === 'entree' && !K.estTransfert(f.categorie) ? 'pos' : ''}">${K.estTransfert(f.categorie) ? '⇄' : f.sens === 'entree' ? '+' : '−'} ${E(f.montant)}</span>`,
       `<button class="btn mini doux" data-a="suppr" data-t="flux" data-id="${esc(f.id)}" aria-label="Supprimer">✕</button>`)).join('') + '</ul>' : '<p class="petit">Rien pour l’instant. Le plus simple : l’onglet Money coach, « J’ai dépensé 65 € au supermarché hier ».</p>'}
       <details><summary>Ajouter une opération</summary><form data-f="flux"><div class="grille2"><div><label>Sens</label><select name="sens"><option value="sortie">Dépense</option><option value="entree">Rentrée</option></select></div>
         <div><label>Montant (€)</label><input name="montant" inputmode="decimal" required></div><div><label>Date</label><input name="jour" type="date" value="${auj()}" max="${auj()}" required></div>
@@ -300,18 +302,19 @@
     const im = S.importe;
     if (!im.ok) return `<p class="neg">${esc(im.raison)}</p><div class="rangee"><button class="btn doux" data-a="annulerImport">Fermer</button></div>`;
     const ops = im.operations, n = ops.filter((o) => o.garder).length, aVerifier = ops.filter((o) => o.sensDeduit).length;
-    const sorties = ops.filter((o) => o.garder && o.sens === 'sortie').reduce((s, o) => s + o.montant, 0), entrees = ops.filter((o) => o.garder && o.sens === 'entree').reduce((s, o) => s + o.montant, 0);
+    const total = (f) => ops.filter((o) => o.garder && f(o)).reduce((s, o) => s + o.montant, 0), tr = (o) => K.estTransfert(o.categorie);
+    const sorties = total((o) => o.sens === 'sortie' && !tr(o)), entrees = total((o) => o.sens === 'entree' && !tr(o)), transferts = total(tr);
     return `<p>${ops.length + im.doublons} opérations lues · <b>${ops.length} nouvelles</b>${im.doublons ? ' · ' + im.doublons + ' déjà enregistrées (ignorées)' : ''}${im.rejets && im.rejets.length ? ' · ' + im.rejets.length + ' lignes illisibles écartées' : ''}.</p>
       ${im.ocr ? '<p class="alerte">Relevé lu sur une image : vérifiez chaque montant et chaque date avant d’enregistrer (la lecture d’une photo peut se tromper d’un chiffre).</p>' : ''}
       ${aVerifier ? `<p class="petit"><span class="badge att">sens à vérifier</span> sur ${aVerifier} ligne(s) : je n’ai pas pu savoir avec certitude s’il s’agit d’une dépense ou d’une rentrée.</p>` : ''}
       ${im.avertissement ? `<p class="petit">${esc(im.avertissement)}</p>` : ''}
       ${ops.length ? `<div class="rangee"><button class="btn mini doux" data-a="impTout" data-v="1">Tout cocher</button><button class="btn mini doux" data-a="impTout" data-v="0">Tout décocher</button></div>
       <ul class="lignes import">${ops.map((o, i) => `<li class="${o.garder ? '' : 'ecarte'}"><input type="checkbox" data-a="impSel" data-i="${i}"${o.garder ? ' checked' : ''} aria-label="Garder cette ligne">
-        <span class="lib">${esc(o.libelle || '(sans libellé)')}<br><span class="petit">${dateFr(o.jour)}${o.sensDeduit ? ' · <span class="badge att">sens à vérifier</span>' : ''}</span>
+        <span class="lib">${esc(o.libelle || '(sans libellé)')}<br><span class="petit">${dateFr(o.jour)}${o.sensDeduit ? ' · <span class="badge att">sens à vérifier</span>' : ''}${tr(o) ? ' · <span class="badge gris">transfert, non compté</span>' : ''}</span>
         <span class="choix"><select data-a="impSens" data-i="${i}" aria-label="Sens"><option value="sortie"${o.sens === 'sortie' ? ' selected' : ''}>Dépense</option><option value="entree"${o.sens === 'entree' ? ' selected' : ''}>Rentrée</option></select>
         <select data-a="impCat" data-i="${i}" aria-label="Catégorie">${optionsCat(o.categorie, o.sens === 'entree' ? 'revenus' : 'depenses')}</select></span></span>
-        <span class="mt ${o.sens === 'entree' ? 'pos' : ''}">${o.sens === 'entree' ? '+' : '−'} ${E(o.montant)}</span></li>`).join('')}</ul>
-      <p class="petit">Sélection : ${n} opérations · dépenses ${E(sorties)} · rentrées ${E(entrees)}.</p>` : ''}
+        <span class="mt ${o.sens === 'entree' && !tr(o) ? 'pos' : ''}">${tr(o) ? '⇄' : o.sens === 'entree' ? '+' : '−'} ${E(o.montant)}</span></li>`).join('')}</ul>
+      <p class="petit">Sélection : ${n} opérations · dépenses ${E(sorties)} · rentrées ${E(entrees)}${transferts ? ' · transferts entre vos comptes, non comptés : ' + E(transferts) : ''}.</p>` : ''}
       <div class="rangee">${n ? `<button class="btn" data-a="importer">Enregistrer la sélection (${n})</button>` : ''}<button class="btn doux" data-a="annulerImport">Annuler</button></div>`;
   }
   async function lireReleve(f) {
@@ -328,15 +331,83 @@
   }
 
   function vueCoach(c) {
-    let html = `<section class="carte"><div class="chat" id="chat" aria-live="polite">${S.chat.map((m) => `<div class="bulle ${m.qui}">${esc(m.texte)}</div>`).join('')}</div>
+    let html = `<section class="carte"><div class="chat" id="chat" aria-live="polite">${S.chat.map((m) => `<div class="bulle ${m.qui}">${esc(m.texte)}</div>`).join('')}${S.iaEnCours ? '<div class="bulle coach">Je réfléchis…</div>' : ''}</div>
       ${S.conv.attente && !S.conv.attente.manque ? '<div class="rangee"><button class="btn" data-a="dire" data-texte="oui">Oui, enregistrer</button><button class="btn doux" data-a="dire" data-texte="non">Non</button></div>' : ''}
       <form class="saisie" data-f="chat"><input name="texte" autocomplete="off" maxlength="500" placeholder="Écrivez ici…" aria-label="Message"><button class="btn">Envoyer</button></form>
       <div class="suggestions">${['Fais le point', 'Combien je vais toucher ce mois-ci ?', 'Où part mon argent ?', 'Combien il me reste ?', 'Est-ce que je vais être à découvert ?', 'D’où viennent tes chiffres ?', 'Comment faire des économies ?', 'Que dois-tu savoir de moi ?', 'aide'].map((s) => `<button data-a="dire" data-texte="${esc(s)}">${esc(s)}</button>`).join('')}</div></section>`;
-    html += fiches();
+    html = vueConsentement() + html + fiches();
     html += `<section class="carte"><h2>Rapport du mois</h2><p class="petit">Un résumé imprimable ou à enregistrer en PDF (menu du navigateur → Imprimer).</p><div class="rangee"><button class="btn doux" data-a="rapport">Afficher le rapport</button></div>${S.rapport ? rapport(c) : ''}</section>`;
-    html += reglages();
+    html += vueAbonnement() + reglages();
     return html;
   }
+
+  // ---------- IA (Claude, d'Anthropic) : seulement si le serveur l'a allumée ET si la personne a dit oui ----------
+  const accordIA = () => !!(mem('ia.consentement') || {}).oui;
+  const iaPrete = () => !!(S.ia && S.ia.active && accordIA());
+  function vueConsentement() {
+    if (!S.ia || !S.ia.active) return '';
+    if (accordIA()) return '<p class="petit">Réponses rédigées par une intelligence artificielle : elle peut se tromper. Les montants viennent des calculs de l’application. Pour l’arrêter : « Ce que je sais de vous » → Réponses par IA → Oublier.</p>';
+    if (mem('ia.consentement')) return '<section class="carte"><div class="rangee"><button class="btn doux" data-a="iaOui">Activer les réponses par IA</button></div></section>';
+    return `<section class="carte"><h2>Réponses par intelligence artificielle</h2><p>Le coach peut répondre librement à vos questions grâce à l’IA Claude.</p>
+      <ul class="hyp"><li><b>Ce qui est envoyé à chaque question :</b> votre question, les derniers messages de la conversation, le calcul de l’application et vos totaux (revenus, charges, dépenses par catégorie, crédits, épargne, heures).</li>
+      <li><b>Ce qui n’est pas envoyé :</b> votre nom, votre e-mail, vos relevés et la liste complète de vos opérations. Un calcul peut toutefois citer un libellé que vous avez enregistré (par exemple « Netflix »). Les IBAN, numéros de carte, e-mails et téléphones que vous écririez sont retirés.</li>
+      <li>Ces informations sont traitées par Anthropic, société américaine, selon ses règles de conservation. MONEY COACH ne garde ni vos questions ni les réponses.</li>
+      <li>C’est facultatif : sans l’IA, le coach répond avec ses règles et ses calculs.</li></ul>
+      <div class="rangee"><button class="btn" data-a="iaOui">J’accepte</button><button class="btn doux" data-a="iaNon">Non merci</button></div></section>`;
+  }
+  // Totaux seulement, en euros : ni libellé d'opération, ni nom de personne, de banque ou d'organisme.
+  function contexteIA(c) {
+    const e = (v) => (Number.isFinite(v) ? Math.round(v) / 100 : null), P = S.paie && S.paie.aDesDonnees ? S.paie : null, r = c.reste;
+    const parCat = (o) => Object.fromEntries(Object.entries(o || {}).sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, v]) => [nomCat(k), e(v)]));
+    const [y, m] = auj().split('-').map(Number), dernier = M.resumeMois(S.d.flux, M.iso(new Date(y, m - 2, 1)).slice(0, 7));
+    const moisPaie = (x) => x && { mois: x.nom, heures: x.heures, net_estime: e(x.net), net_fiche_de_paie: e(x.bulletin), jours_faits: x.joursFaits, jours_prevus: x.joursPrevus };
+    // Calculs exacts faits ici plutôt que par l'IA : crédits, endettement, capacité d'épargne, moyennes, pistes chiffrées.
+    const credit = (x, i) => {
+      const t = x.taux === null || x.taux === undefined ? null : Number(x.taux), plan = (plus) => { const a = M.amortissement(x.capital, t, x.mensualite + plus); return a.possible ? { mois_restants: a.mois, interets_restants: e(a.interets) } : null; };
+      return { credit: i + 1, reste_du: e(x.capital), taux: t, mensualite: e(x.mensualite), au_rythme_actuel: plan(0), avec_50_euros_de_plus_par_mois: plan(5000) };
+    };
+    const moy3 = M.moyennesParCategorie(S.d.flux, auj()), endet = M.tauxEndettement(c.mens, c.revenus), marge = c.moy.possible && c.revenus > 0 ? c.revenus - c.ch.total - c.mens - c.moy.courantes : null;
+    const piste = (p) => { const x = S.d.recurrents.find((y) => y.id && y.id === p.recurrent_id); return { action: p.code.split('_')[0], poste: x ? nomCat(x.categorie) : p.code.startsWith('reduire_') ? nomCat(p.code.slice(8)) : p.code.startsWith('frais_') ? 'Frais bancaires' : 'Abonnements du même type', gain_possible_par_mois: e(p.montant_mensuel) || null }; };
+    return {
+      date: auj(), revenus_mensuels: e(c.revenus), origine_revenus: { mes_heures: 'heures saisies dans MES HEURES (estimation)', declares: 'revenus déclarés', releves: 'moyenne des rentrées' }[c.sourceRev] || 'inconnue',
+      ce_mois: !r.recu && !r.depense && !S.d.recurrents.length ? null : { recu: e(r.recu), depense: e(r.depense), charges_restantes_deja_retirees_du_reste: e(r.chargesAVenir + r.chargesPasseesNonSaisies), revenus_attendus_non_comptes_dans_le_reste: e(r.revenusAVenir + r.revenusNonConfirmes), reste_disponible_final: e(r.reste), depenses_par_categorie: parCat(c.mois.parCategorie) },
+      mois_dernier: dernier.nb ? { recu: e(dernier.entrees), depense: e(dernier.sorties), depenses_par_categorie: parCat(dernier.parCategorie) } : null,
+      reguliers: S.d.recurrents.filter((x) => x.actif !== false).slice(0, 40).map((x) => ({ type: x.type, categorie: nomCat(x.categorie), par_mois: e(M.mensuel(x)), jour: x.jour || null })),
+      charges_fixes_par_mois: e(c.ch.total), mensualites_credits: e(c.mens),
+      credits: S.d.dettes.slice(0, 15).map(credit), taux_endettement_pourcent: endet.possible ? endet.pourcentage : null,
+      moyenne_par_mois: moy3.nbMois ? { nombre_de_mois: moy3.nbMois, depenses_par_categorie: parCat(moy3.parCategorie) } : null, depenses_courantes_moyennes_par_mois: c.moy.possible ? e(c.moy.courantes) : null, marge_mensuelle_moyenne: e(marge),
+      pistes_economies: c.pistes.slice(0, 10).map(piste), economies_deja_realisees_par_mois: e(c.bilan.realisees), informations_manquantes: etatInfos(c).filter((x) => !x.ok && !x.facultatif).map((x) => x.titre),
+      solde_compte: c.solde ? { montant: e(c.solde.montant), date: c.solde.date } : null, epargne: c.epargne ? e(c.epargne.montant) : null,
+      prevision: c.prev.possible ? { salaire_inclus: c.salaireDeclare > 0 || !S.paie || !S.paie.aDesDonnees, jusqu_au: c.prev.au, solde_final: e(c.prev.soldeFinal), minimum: e(c.prev.minimum.solde ?? c.prev.minimum), decouvert_prevu_le: c.prev.risqueDecouvert ? c.prev.premierSousSeuil : null } : null,
+      objectifs: S.d.objectifs.slice(0, 10).map((x) => ({ type: x.type, cible: e(x.cible), deja: e(x.deja), echeance: x.echeance || null })),
+      travail: P ? { interim: P.interim, net_moyen: e(P.moyenneNet), heures_moyennes: P.moyenneHeures, net_par_heure: e(P.netHoraire), mois_en_cours: moisPaie(P.courant), mois_suivant: moisPaie(P.suivant) } : null,
+    };
+  }
+  const REFUS_IA = { quota_jour: 'Vous avez atteint le nombre de réponses par IA pour aujourd’hui.', quota_mois: 'Vous avez atteint le nombre de réponses par IA pour ce mois-ci.' };
+  // Demande une réponse à l'IA ; en cas de refus ou de panne, la réponse calculée par les règles est donnée.
+  async function demanderIA(question, calcul, historique) {
+    S.iaEnCours = true; afficher();
+    let r;
+    try { r = await api.iaDemander({ question, calcul, historique, contexte: contexteIA(calculs()) }); } catch (e) { r = { refus: 'indisponible' }; }
+    S.iaEnCours = false;
+    if (r && r.reponse) return r.reponse;
+    return calcul + '\n\n' + (REFUS_IA[r && r.refus] || 'L’IA n’est pas disponible pour le moment.') + ' Cette réponse vient des calculs de l’application.';
+  }
+
+  // ---------- Abonnement (page de paiement Stripe) ----------
+  function vueAbonnement() {
+    const a = S.abo; if (!a) return '';
+    const essai = a.statut !== 'aucun' && !a.reel, ouvert = a.fin_acces && new Date(a.fin_acces) > new Date();
+    if (a.statut === 'aucun' && !a.peut_souscrire) return '';
+    const jour = (x) => new Date(x).toLocaleDateString('fr-FR');
+    const etat = a.statut === 'aucun' ? '' : a.statut === 'impaye' ? 'Le dernier paiement n’est pas passé. Mettez à jour votre carte dans « Gérer mon abonnement ».'
+      : a.statut === 'actif' && ouvert ? (a.resilie_le ? 'Résilié : accès jusqu’au ' + jour(a.fin_acces) + '. Vos données sont conservées au moins jusqu’au ' + jour(a.conserver_jusqu_au) + '.' : 'Actif. Prochain paiement le ' + jour(a.fin_acces) + '.')
+      : 'Terminé.' + (a.conserver_jusqu_au ? ' Vos données sont conservées au moins jusqu’au ' + jour(a.conserver_jusqu_au) + '.' : '');
+    return `<section class="carte"><h2>Mon abonnement</h2>${essai ? '<p class="petit"><b>Paiement de test :</b> aucun argent réel, aucun accès ouvert.</p>' : ''}${etat ? `<p>${esc(etat)}</p>` : ''}
+      ${a.peut_souscrire && !(ouvert && a.statut !== 'annule') ? '<p>19,90 € TTC le premier mois (licence de 10 € + abonnement de 9,90 €), puis 9,90 € TTC par mois. Sans engagement, résiliable à tout moment.</p><div class="rangee"><button class="btn" data-a="souscrire">Voir la page de paiement</button></div>' : ''}
+      ${a.statut !== 'aucun' ? '<div class="rangee"><button class="btn doux" data-a="gererAbo">Gérer mon abonnement ou résilier</button></div>' : ''}</section>`;
+  }
+  const REFUS_PAIEMENT = { NON_CONFIGURE: 'Le paiement n’est pas encore configuré.', DEJA_ABONNE: 'Vous avez déjà un abonnement en cours.', ACCES_REFUSE: 'Le paiement n’est pas ouvert à ce compte.', AUCUN_ABONNEMENT: 'Aucun abonnement à gérer.', PAIEMENT_REEL_NON_AUTORISE: 'Les paiements réels sont bloqués.', CONNEXION: 'Reconnectez-vous à Mes heures.' };
 
   const OFFICIEL = [
     ['Aides : simulateur officiel de vos droits', 'https://www.mesdroitssociaux.gouv.fr/', 'Le simulateur de l’État estime les aides possibles (prime d’activité, aides au logement…). Seul l’organisme décide : je ne garantis aucun droit.'],
@@ -362,13 +433,13 @@
   }
   function reglages() {
     const d = S.d;
-    const lib = { 'compte.solde': 'Solde du compte', 'epargne.disponible': 'Épargne disponible' };
-    const val = (v) => (v && Number.isFinite(v.montant) ? E(v.montant) + (v.date ? ' (au ' + dateFr(v.date) + ')' : '') : esc(JSON.stringify(v)));
+    const lib = { 'compte.solde': 'Solde du compte', 'epargne.disponible': 'Épargne disponible', 'ia.consentement': 'Réponses par IA' };
+    const val = (v) => (v && typeof v.oui === 'boolean' ? (v.oui ? 'Acceptées' : 'Refusées') + (v.date ? ' le ' + dateFr(v.date) : '') : v && Number.isFinite(v.montant) ? E(v.montant) + (v.date ? ' (au ' + dateFr(v.date) + ')' : '') : esc(JSON.stringify(v)));
     return `<section class="carte"><h2>Ce que je sais de vous</h2>${d.memoire.length ? '<ul class="lignes">' + d.memoire.map((x) => ligne(`${esc(lib[x.cle] || x.cle)}<br><span class="petit">${val(x.valeur)}</span>`, '', `<button class="btn mini doux" data-a="suppr" data-t="memoire" data-id="${esc(x.id)}">Oublier</button>`)).join('') + '</ul>' : '<p class="petit">Rien en mémoire.</p>'}
       <p class="petit">Je ne garde ni la conversation ni vos messages : seulement les informations que vous avez confirmées.</p></section>
       <section class="carte"><h2>Mes données</h2><div class="rangee"><button class="btn doux" data-a="exporter">Télécharger mes données</button><button class="btn doux" data-a="exemple">Charger un exemple fictif</button><button class="btn doux" data-a="effacerExemple">Effacer l’exemple</button></div>
       <details><summary>Effacer toutes mes données MONEY COACH</summary><p class="petit">Définitif. Vos données Mes heures (heures, paie) ne sont pas touchées.</p><form data-f="effacer" class="rangee"><input name="conf" placeholder="Tapez EFFACER" autocomplete="off" style="flex:1" aria-label="Confirmation"><button class="btn danger">Effacer</button></form></details></section>
-      ${S.etat && S.etat.administrateur ? `<section class="carte"><h2>Administration de la bêta</h2><p class="petit">Accès réservé à votre compte (administrateur + double authentification), contrôlé par le serveur.</p><div class="rangee"><button class="btn danger" data-a="eteindre">Éteindre MONEY COACH</button><button class="btn doux" data-a="journal">Journal des accès</button></div>
+      ${S.etat && S.etat.administrateur ? `<section class="carte"><h2>Administration de la bêta</h2><p class="petit">Accès réservé à votre compte (administrateur + double authentification), contrôlé par le serveur.</p><div class="rangee"><button class="btn danger" data-a="eteindre">Éteindre MONEY COACH</button><button class="btn doux" data-a="journal">Journal des accès</button>${S.ia ? `<button class="btn doux" data-a="${S.ia.active ? 'iaCouper' : 'iaAllumer'}">${S.ia.active ? 'Couper l’IA' : 'Allumer l’IA'}</button>` : ''}</div>
         ${S.journal ? '<ul class="lignes">' + S.journal.map((j) => ligne(`${esc(j.action)}${j.objet ? ' · ' + esc(j.objet) : ''}`, `<span class="petit">${esc(new Date(j.at).toLocaleString('fr-FR'))}</span>`)).join('') + '</ul>' : ''}</section>` : ''}`;
   }
 
@@ -442,19 +513,26 @@
   // ---------- Conversation ----------
   async function dire(texte) {
     texte = String(texte || '').trim().slice(0, 500);
-    if (!texte) return;
+    if (!texte || S.iaEnCours) return;
+    const avant = S.chat.slice(1).slice(-8), attendait = !!S.conv.attente;
     S.chat.push({ qui: 'moi', texte });
     const r = D.repondre(S.conv, texte, { aujourdhui: auj() });
     S.conv = r.etat;
+    // Avec l'IA : « je veux me mettre à mon compte » est une conversation, pas un enregistrement (aucun chiffre donné).
+    const at = S.conv.attente;
+    if (iaPrete() && !attendait && at && at.manque && ['dette', 'objectif', 'recurrent'].includes(D.intention(texte)) && !/\d/.test(texte)) { S.conv = D.creer(); r.reponse = 'Je n’ai pas de règle exacte pour cette question.'; }
     if (r.action) {
       try { await executer(r.action); S.chat.push({ qui: 'coach', texte: r.reponse }); await recharger(); return; }
       catch (e) { S.chat.push({ qui: 'coach', texte: 'Je n’ai pas pu enregistrer : ' + e.message }); return afficher(); }
     }
     let rep;
     try { rep = r.demande ? (r.prefixe ? r.prefixe + '\n' : '') + repondreQuestion(r.demande) : r.reponse; } catch (e) { rep = 'Je n’ai pas pu faire ce calcul (' + e.message + ').'; }
+    // L'IA répond aux questions ; enregistrer (proposition, oui/non, complément) reste géré par les règles, avec confirmation.
+    if (iaPrete() && !S.conv.attente && (!attendait || r.prefixe) && !(SANS_IA.includes(D.intention(texte)) || (/^(salutation|merci)$/.test(D.intention(texte)) && texte.length < 25))) rep = await demanderIA(texte, rep, avant);
     S.chat.push({ qui: 'coach', texte: rep });
     afficher();
   }
+  const SANS_IA = ['vide', 'oui', 'non', 'aide', 'oublier', 'memoire', 'detresse'];
   async function executer(a) {
     const x = a.donnees;
     if (a.type === 'flux') return api.ajouter('flux', { jour: x.jour, sens: x.sens, montant: x.montant, categorie: x.categorie || 'autre', libelle: x.libelle || '', statut: 'reel', source: 'conversation' });
@@ -567,6 +645,16 @@
       const n = Math.ceil(q.montant / ce.mensuelle);
       return 'En mettant de côté ' + E(ce.mensuelle) + ' par mois (votre capacité d’épargne estimée), ' + E(q.montant) + ' seraient atteints en ' + n + ' mois.\nPour aller plus vite : chaque économie confirmée dans « Mes économies » raccourcit le délai. Dites « Je veux mettre ' + E(q.montant) + ' de côté pour … » pour suivre ce projet.';
     }
+    if (type === 'transferts') {
+      const j = auj(), an = q.periode === 'annee', cle = q.periode === 'mois_dernier' ? M.moisDe(M.iso(new Date(+j.slice(0, 4), +j.slice(5, 7) - 2, 15))) : M.moisDe(j);
+      const ok = (x) => (an ? x.jour.slice(0, 4) === j.slice(0, 4) : M.moisDe(x.jour) === cle) && x.statut !== 'prevu' && x.statut !== 'estime';
+      const l = d.flux.filter((x) => ok(x) && K.estTransfert(x.categorie)), so = (s) => l.filter((x) => x.sens === s).reduce((t, x) => t + x.montant, 0);
+      const fr = d.flux.filter((x) => ok(x) && x.categorie === 'banque.frais_transfert').reduce((t, x) => t + x.montant, 0);
+      const quand = an ? 'cette année' : q.periode === 'mois_dernier' ? 'en ' + nomMois(cle) : 'ce mois-ci';
+      if (!l.length && !fr) return 'Je ne trouve aucun transfert entre vos comptes ' + quand + '. Quand vous importez un relevé, je les repère et je ne les compte pas comme des dépenses.';
+      return 'Transferts entre vos comptes ' + quand + ' :\n• envoyés vers un autre compte : ' + E(so('sortie')) + '\n• revenus d’un autre compte : ' + E(so('entree')) + '\n• frais payés : ' + E(fr)
+        + '\nSeuls les frais comptent comme une dépense : le reste est votre argent qui change de place.' + (fr ? '\nPour les éviter, regardez si un virement bancaire (IBAN) est gratuit entre vos deux comptes, plutôt qu’un rechargement par carte.' : '');
+    }
     if (type === 'comparaison') {
       const j = auj(), cle = M.moisDe(j), [y, m] = cle.split('-').map(Number);
       const prec = M.moisDe(M.iso(new Date(y, m - 2, 15)));
@@ -664,7 +752,7 @@
     }
     if (type === 'memoire') {
       const m = d.memoire;
-      return m.length ? 'Voici ce que je sais :\n' + m.map((x) => '• ' + ({ 'compte.solde': 'Solde du compte', 'epargne.disponible': 'Épargne disponible' }[x.cle] || x.cle) + ' : ' + (x.valeur && Number.isFinite(x.valeur.montant) ? E(x.valeur.montant) : JSON.stringify(x.valeur))).join('\n') + '\nVous pouvez tout voir et oublier dans « Ce que je sais de vous », plus bas.'
+      return m.some((x) => x.cle !== 'ia.consentement') ? 'Voici ce que je sais :\n' + m.filter((x) => x.cle !== 'ia.consentement').map((x) => '• ' + ({ 'compte.solde': 'Solde du compte', 'epargne.disponible': 'Épargne disponible' }[x.cle] || x.cle) + ' : ' + (x.valeur && Number.isFinite(x.valeur.montant) ? E(x.valeur.montant) : JSON.stringify(x.valeur))).join('\n') + '\nVous pouvez tout voir et oublier dans « Ce que je sais de vous », plus bas.'
         : 'Je n’ai rien en mémoire sur vous, à part vos opérations enregistrées.';
     }
     if (type === 'besoin_infos') {
@@ -692,8 +780,8 @@
       const tout = somme(dp.par);
       if (!tout) return 'Je n’ai pas encore de dépenses enregistrées pour le dire. Importez un relevé bancaire (onglet Mon argent) ou notez vos dépenses (« J’ai dépensé 65 € au supermarché hier »).';
       const top = parRacines(dp.par);
-      const transf = somme(dp.par, 'epargne');
-      const noteTransf = transf >= tout * 0.15 ? '\nAttention : ' + E(transf) + ' sont partis vers un autre compte ou une épargne (Revolut, livret…). Je ne vois pas ce qui y est dépensé : importez aussi le relevé de ce compte pour un tableau complet.' : '';
+      const transf = M.resumeMois(d.flux, q.periode === 'mois_dernier' ? M.moisDe(M.iso(new Date(+auj().slice(0, 4), +auj().slice(5, 7) - 2, 15))) : M.moisDe(auj())).transferts.sortis;
+      const noteTransf = transf >= tout * 0.15 ? '\nÀ savoir : ' + E(transf) + ' sont partis vers un autre compte à vous. Je ne les compte pas comme des dépenses, mais je ne vois pas ce qui est dépensé là-bas : importez aussi le relevé de ce compte pour un tableau complet.' : '';
       return noteTransf.replace(/^\n/, '') + (noteTransf ? '\n\n' : '') + 'Où part votre argent ' + dp.libelle + ' (' + E(tout) + ' au total) :\n' + top.slice(0, 6).map(([p, v]) => '• ' + nomCat(p) + ' : ' + E(v) + ' (' + pct(v, tout) + ')').join('\n')
         + (top.length > 6 ? '\n• autres : ' + E(top.slice(6).reduce((s, [, v]) => s + v, 0)) : '') + '\nDemandez par exemple « Comment dépenser moins en ' + nomCat(top[0][0]).toLowerCase() + ' ? » pour des idées.';
     }
@@ -784,6 +872,13 @@
       else if (a === 'allumer') { S.etat = await api.activer(true); toast('MONEY COACH est allumé, pour vous seul.'); await entrer(); }
       else if (a === 'eteindre') { if (confirm('Éteindre MONEY COACH ? Vos données sont conservées ; personne ne pourra plus y accéder tant qu’il est éteint.')) { S.etat = await api.activer(false); S.vue = 'ferme'; afficher(); } }
       else if (a === 'journal') { S.journal = await api.journal(); afficher(); }
+      else if (a === 'iaAllumer') { if (confirm('Allumer l’IA ? Chaque réponse est facturée par Anthropic sur votre compte (moins d’un centime), dans la limite du plafond mensuel.')) { S.ia = await api.iaRegler(true); afficher(); } }
+      else if (a === 'iaCouper') { S.ia = await api.iaRegler(false); afficher(); toast('IA coupée : le coach répond avec ses règles.'); }
+      else if (a === 'iaOui' || a === 'iaNon') { await memoriser('ia.consentement', { oui: a === 'iaOui', date: auj() }); await recharger(); }
+      else if (a === 'souscrire' || a === 'gererAbo') {
+        const r = await api.paiement(a === 'souscrire' ? 'souscrire' : 'gerer');
+        if (r.url) location.assign(r.url); else toast(REFUS_PAIEMENT[r.refus] || 'Paiement indisponible pour le moment. Réessayez plus tard.', true);
+      }
       else if (a === 'dire') await dire(b.dataset.texte);
       else if (a === 'suppr') { if (confirm('Supprimer cet élément ?')) { await api.supprimer(b.dataset.t, b.dataset.id); await recharger(); toast('Supprimé.'); } }
       else if (a === 'piste') {
@@ -855,7 +950,7 @@
       const o = S.importe.operations[Number(el.dataset.i)];
       if (!o) return;
       if (el.dataset.a === 'impSel') { o.garder = el.checked; afficher(); }
-      if (el.dataset.a === 'impCat') o.categorie = el.value;
+      if (el.dataset.a === 'impCat') { o.categorie = el.value; afficher(); }
       if (el.dataset.a === 'impSens') {
         o.sens = el.value; o.sensDeduit = false;
         if (K.estRevenu(o.categorie) !== (o.sens === 'entree')) o.categorie = D.categorie(o.libelle, o.sens) || (o.sens === 'entree' ? 'autres_revenus' : 'autre');
