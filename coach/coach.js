@@ -82,13 +82,24 @@
     // S'il ne reste aucun versement dans la fenêtre, on signale le salaire comme non compté au lieu
     // de laisser la prévision descendre en silence.
     const finPrev = solde && solde.date ? M.ajouterJours(solde.date, 45) : null;
-    const prevusSalaire = salaireDeclare <= 0 && P && Array.isArray(P.versements) && finPrev
+    // Un salaire DÉCLARÉ ne compte que s'il tombe réellement dans la fenêtre : un récurrent sans date
+    // ni jour de versement ne produit aucune échéance (le moteur ne devine pas) — il ne doit donc pas
+    // bloquer l'injection du salaire Mes Heures, sinon la prévision reste vide en silence (cas réel
+    // constaté sur la capture de Willy du 26/12/2026 : solde figé, aucun mouvement, aucun avertissement).
+    const salaireDeclareDansFenetre = finPrev
+      ? d.recurrents.filter((x) => x.type === 'revenu' && M.racineCat(x.categorie) === 'salaire' && x.actif !== false)
+        .reduce((s, x) => s + M.echeances(x, M.ajouterJours(solde.date, 1), finPrev).length, 0)
+      : 0;
+    const prevusSalaire = !salaireDeclareDansFenetre && P && Array.isArray(P.versements) && finPrev
       ? P.versements.filter((v) => v.montant > 0 && v.au > solde.date && v.au <= finPrev)
         .map((v) => ({ jour: v.au, montant: v.montant, sens: 'entree', libelle: 'Salaire estimé (Mes heures)', note: 'Salaire de ' + v.nomMois + ' estimé d’après Mes heures (' + E(v.montant) + ') compté le ' + dateFr(v.au) + ' : versement attendu entre le ' + dateFr(v.du) + ' et le ' + dateFr(v.au) + ' (règle Vernazza, hors acomptes), date prudente retenue.' }))
       : [];
-    const salaireNonCompte = salaireDeclare <= 0 && salaireMH && !prevusSalaire.length ? salaireMH : null;
+    const salaireNonCompte = !salaireDeclareDansFenetre && salaireMH && !prevusSalaire.length ? salaireMH : null;
+    const notesPrev = salaireDeclare > 0 && !salaireDeclareDansFenetre && prevusSalaire.length
+      ? ['Votre salaire déclaré (' + E(salaireDeclare) + ' par mois) n’a ni date ni jour de versement : il n’est pas compté tel quel. À la place, la prévision compte le salaire estimé de Mes heures aux dates Vernazza (11-13). Pour utiliser votre salaire déclaré, donnez-lui son jour habituel de versement.']
+      : [];
     const prev = solde && Number.isFinite(solde.montant)
-      ? M.prevision({ soldeDepart: solde.montant, dateSolde: solde.date, jours: 45, recurrents: d.recurrents, dettes: d.dettes.map((x) => ({ libelle: x.libelle, mensualite: x.mensualite, prochaine: x.prochaine })), courantesMensuelles: moy.possible ? moy.courantes : null, prevus: prevusSalaire, revenuNonCompte: salaireNonCompte ? { montant: salaireNonCompte, libelle: 'salaire estimé d’après Mes heures' } : null })
+      ? M.prevision({ soldeDepart: solde.montant, dateSolde: solde.date, jours: 45, recurrents: d.recurrents, dettes: d.dettes.map((x) => ({ libelle: x.libelle, mensualite: x.mensualite, prochaine: x.prochaine })), courantesMensuelles: moy.possible ? moy.courantes : null, prevus: prevusSalaire, revenuNonCompte: salaireNonCompte ? { montant: salaireNonCompte, libelle: 'salaire estimé d’après Mes heures' } : null, notes: notesPrev })
       : { possible: false, raison: 'Dites-moi le solde actuel de votre compte pour que je calcule les prochaines semaines.' };
     return {
       ch, mens, moy, solde, epargne, revenus, prev, sourceRev, salaireMH, salaireDeclare,
@@ -162,7 +173,7 @@
       html += `<p class="petit">Calculé avec vos heures et vos règles de paie de Mes heures (lecture seule, rien n’est modifié). Estimation : le montant exact est sur la fiche de paie.</p>
         <ul class="lignes">${ligne(esc(m.nom.charAt(0).toUpperCase() + m.nom.slice(1)) + ` <span class="petit">${hh(m.heures)}${m.joursPrevus ? ', planning compris' : ''}</span>`, m.vide ? '—' : E(m.net || 0) + ' net')}
         ${P.mois.filter((x) => x.complet && !x.vide).reverse().map((x) => ligne(esc(x.nom.charAt(0).toUpperCase() + x.nom.slice(1)) + ` <span class="petit">${hh(x.heures)}</span>`, (x.bulletin !== null ? E(x.bulletin) + ' <span class="petit">fiche</span>' : E(x.net || 0)))).join('')}</ul>
-        ${P.moyenneNet ? `<p>Paie nette moyenne : <b>${E(P.moyenneNet)}</b> par mois${P.netHoraire ? ', soit ' + E(P.netHoraire) + ' par heure' : ''}. ${c.sourceRev === 'mes_heures' ? 'C’est le salaire que j’utilise pour vos calculs.' : ''}</p>` : ''}
+        ${P.moyenneNet ? `<p>Paie nette moyenne : <b>${E(P.moyenneNet)}</b> par mois${P.netHoraire ? ', soit en moyenne ' + E(P.netHoraire) + ' net par heure travaillée (majorations comprises : heures supplémentaires, nuit, dimanche — ce n’est pas le taux de base de la fiche de paie)' : ''}. ${c.sourceRev === 'mes_heures' ? 'C’est le salaire que j’utilise pour vos calculs.' : ''}</p>` : ''}
         ${P.prochains.length ? `<p class="petit">Prochaine journée : ${dateFr(P.prochains[0].date)}, ${esc(P.prochains[0].debut)} – ${esc(P.prochains[0].fin)}.</p>` : ''}`;
     }
     html += `</section>`;
