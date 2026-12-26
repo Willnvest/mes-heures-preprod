@@ -356,9 +356,13 @@
   const fraisTransfert = (flux, mois) => (flux || []).filter((f) => f.sens === 'sortie' && f.categorie === 'banque.frais_transfert' && f.statut !== 'prevu' && f.statut !== 'estime' && moisDe(f.jour) === mois).reduce((s, f) => s + f.montant, 0);
   // Pistes d'économies : jamais « inutile » sans confirmation de la personne.
   const GROUPES = { streaming_video: /netflix|disney|prime ?video|canal|ocs|paramount|apple ?tv|max\b/i, musique: /spotify|deezer|apple ?music|youtube ?music|qobuz/i, stockage: /icloud|google ?one|dropbox|onedrive/i };
+  // Règle de Willy (26/12/2026) : Money Coach ne propose JAMAIS de résilier Money Coach (ni un service
+  // Will'nvest) pour économiser. Ses paiements sont traités comme un investissement dans son outil de
+  // gestion ; résilier relève du seul libre arbitre de l'utilisateur, jamais d'un conseil du programme.
+  const EST_MONEY_COACH = /money ?coach|willnvest|will'n ?vest/i;
   function pistesEconomies(recurrents, flux, aujourdhui) {
     const out = [];
-    const abos = (recurrents || []).filter((r) => r.actif !== false && r.type === 'abonnement');
+    const abos = (recurrents || []).filter((r) => r.actif !== false && r.type === 'abonnement' && !EST_MONEY_COACH.test(r.libelle || ''));
     for (const [g, re] of Object.entries(GROUPES)) {
       const m = abos.filter((a) => re.test(a.libelle));
       if (m.length >= 2) out.push({ code: 'redondance_' + g, libelle: 'Plusieurs abonnements du même type : ' + m.map((a) => a.libelle).join(', '),
