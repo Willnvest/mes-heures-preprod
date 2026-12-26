@@ -63,9 +63,17 @@
     const comparables = mois.filter((x) => x.bulletin !== null && x.net);
     const ecartBulletins = comparables.length ? Math.round(comparables.reduce((t, x) => t + (x.bulletin - x.net), 0) / comparables.length) : null;
     const variabilite = passes.length >= 2 ? (() => { const v = passes.map(netRetenu).filter(Number.isFinite); return v.length >= 2 ? Math.max(...v) - Math.min(...v) : null; })() : null;
+    // Versements de salaire attendus — règle donnée par Willy le 26/12/2026 : les intérimaires Vernazza
+    // reçoivent leur salaire entre le 11 et le 13 du mois SUIVANT le mois travaillé (hors acomptes).
+    // Pour chaque mois travaillé : fourchette [11, 13] du mois suivant, montant = net retenu (fiche si
+    // saisie, sinon estimation). La date prudente utilisée par la prévision est le 13.
+    const versements = mois.filter((x) => !x.vide && (netRetenu(x) || 0) > 0).map((x) => {
+      const s = decaler(x.y, x.m, 1), mm = pad(s.m);
+      return { mois: x.cle, nomMois: x.nom, du: s.y + '-' + mm + '-11', au: s.y + '-' + mm + '-13', montant: netRetenu(x), estime: x.bulletin === null };
+    });
     return {
       mois, courant, suivant, moyenneNet, moyenneHeures, netHoraire, prochains, dernierJour: dernier,
-      ecartBulletins, variabilite, interim: !!etat.interim, agence: etat.agency || null,
+      ecartBulletins, variabilite, versements, interim: !!etat.interim, agence: etat.agency || null,
       aDesDonnees: shifts.length > 0,
     };
   }
