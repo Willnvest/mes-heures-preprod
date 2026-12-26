@@ -148,7 +148,7 @@
     epargne: { nom: 'Épargne (virements)', groupe: 'epargne', mots: ['epargne'], sous: {
       livret: ['Livret', ['livret a', 'ldds', 'lep', 'livret']],
       assurance_vie: ['Assurance vie', ['assurance vie']],
-      placements: ['Placements', ['pea', 'bourse', 'crypto', 'scpi', 'plan epargne retraite']],
+      placements: ['Placements', ['pea', 'bourse', 'crypto', 'scpi', 'plan epargne retraite', 'money coach', 'moneycoach']],
       transfert: ['Vers un autre compte à moi', ['revolut', 'n26', 'wise', 'vers mon compte', 'vers mon autre compte', 'compte secondaire']],
     } },
     autre: { nom: 'Autre', groupe: 'envie', mots: [], sous: {
