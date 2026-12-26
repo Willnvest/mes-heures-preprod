@@ -75,8 +75,20 @@
     if (salaireMH) { revenus = ch.revenus - salaireDeclare + salaireMH; sourceRev = 'mes_heures'; }
     else if (ch.revenus > 0) { revenus = ch.revenus; sourceRev = 'declares'; }
     else if (moy.possible && moy.entrees > 0) { revenus = moy.entrees; sourceRev = 'releves'; }
+    // Salaire Mes Heures dans la prévision (faux découvert) : règle Willy du 26/12/2026 — les intérimaires
+    // Vernazza sont payés entre le 11 et le 13 du mois suivant le mois travaillé (hors acomptes).
+    // On compte donc chaque versement attendu à sa date prudente (le 13), marqué « estimé ».
+    // Si un salaire est déjà déclaré en récurrent, on ne le compte pas deux fois.
+    // S'il ne reste aucun versement dans la fenêtre, on signale le salaire comme non compté au lieu
+    // de laisser la prévision descendre en silence.
+    const finPrev = solde && solde.date ? M.ajouterJours(solde.date, 45) : null;
+    const prevusSalaire = salaireDeclare <= 0 && P && Array.isArray(P.versements) && finPrev
+      ? P.versements.filter((v) => v.montant > 0 && v.au > solde.date && v.au <= finPrev)
+        .map((v) => ({ jour: v.au, montant: v.montant, sens: 'entree', libelle: 'Salaire estimé (Mes heures)', note: 'Salaire de ' + v.nomMois + ' estimé d’après Mes heures (' + E(v.montant) + ') compté le ' + dateFr(v.au) + ' : versement attendu entre le ' + dateFr(v.du) + ' et le ' + dateFr(v.au) + ' (règle Vernazza, hors acomptes), date prudente retenue.' }))
+      : [];
+    const salaireNonCompte = salaireDeclare <= 0 && salaireMH && !prevusSalaire.length ? salaireMH : null;
     const prev = solde && Number.isFinite(solde.montant)
-      ? M.prevision({ soldeDepart: solde.montant, dateSolde: solde.date, jours: 45, recurrents: d.recurrents, dettes: d.dettes.map((x) => ({ libelle: x.libelle, mensualite: x.mensualite, prochaine: x.prochaine })), courantesMensuelles: moy.possible ? moy.courantes : null })
+      ? M.prevision({ soldeDepart: solde.montant, dateSolde: solde.date, jours: 45, recurrents: d.recurrents, dettes: d.dettes.map((x) => ({ libelle: x.libelle, mensualite: x.mensualite, prochaine: x.prochaine })), courantesMensuelles: moy.possible ? moy.courantes : null, prevus: prevusSalaire, revenuNonCompte: salaireNonCompte ? { montant: salaireNonCompte, libelle: 'salaire estimé d’après Mes heures' } : null })
       : { possible: false, raison: 'Dites-moi le solde actuel de votre compte pour que je calcule les prochaines semaines.' };
     return {
       ch, mens, moy, solde, epargne, revenus, prev, sourceRev, salaireMH, salaireDeclare,
@@ -161,7 +173,8 @@
     if (!p.possible) html += `<p>${esc(p.raison)}</p>`;
     else {
       html += `<p>Solde donné le ${dateFr(c.solde.date)} : <b>${E(c.solde.montant)}</b>. Fin de période (${dateFr(p.au)}) : <b class="${p.soldeFinal < 0 ? 'neg' : ''}">${E(p.soldeFinal)}</b>.</p>
-        <p>Point le plus bas : <b class="${p.minimum.solde < 0 ? 'neg' : ''}">${E(p.minimum.solde)}</b> le ${dateFr(p.minimum.jour)}. ${p.risqueDecouvert ? '<span class="badge ko">risque de découvert le ' + dateFr(p.premierSousSeuil) + '</span>' : '<span class="badge ok">pas de découvert prévu</span>'}</p>
+        <p>Point le plus bas : <b class="${p.minimum.solde < 0 ? 'neg' : ''}">${E(p.minimum.solde)}</b> le ${dateFr(p.minimum.jour)}. ${p.risqueDecouvert ? '<span class="badge ko">risque de découvert le ' + dateFr(p.premierSousSeuil) + (p.revenuNonCompte ? ' — calculé sans votre salaire' : '') + '</span>' : '<span class="badge ok">pas de découvert prévu</span>'}</p>
+        ${p.revenuNonCompte ? `<div class="alerte"><b>Attention :</b> cette prévision ne compte pas votre salaire estimé d’après Mes heures (${E(p.revenuNonCompte.montant)}), car sa date de versement n’est pas connue. ${p.risqueDecouvert ? 'Le risque de découvert affiché peut donc disparaître dès que ce salaire arrive.' : 'Votre marge réelle sera plus large que ce qui est affiché.'} Pour une prévision qui le compte, déclarez votre salaire dans « Rentrées et charges régulières » avec sa date habituelle.</div>` : ''}
         <p class="petit">Fiabilité : ${esc(p.fiabilite)}.</p>${courbe(p.courbe)}${hyp(p.hypotheses)}`;
       if (c.solde.date < M.ajouterJours(auj(), -7)) html += '<p class="petit">Ce solde date de plus d’une semaine : mettez-le à jour pour une prévision juste.</p>';
     }
@@ -378,7 +391,7 @@
       moyenne_par_mois: moy3.nbMois ? { nombre_de_mois: moy3.nbMois, depenses_par_categorie: parCat(moy3.parCategorie) } : null, depenses_courantes_moyennes_par_mois: c.moy.possible ? e(c.moy.courantes) : null, marge_mensuelle_moyenne: e(marge),
       pistes_economies: c.pistes.slice(0, 10).map(piste), economies_deja_realisees_par_mois: e(c.bilan.realisees), informations_manquantes: etatInfos(c).filter((x) => !x.ok && !x.facultatif).map((x) => x.titre),
       solde_compte: c.solde ? { montant: e(c.solde.montant), date: c.solde.date } : null, epargne: c.epargne ? e(c.epargne.montant) : null,
-      prevision: c.prev.possible ? { salaire_inclus: c.salaireDeclare > 0 || !S.paie || !S.paie.aDesDonnees, jusqu_au: c.prev.au, solde_final: e(c.prev.soldeFinal), minimum: e(c.prev.minimum.solde ?? c.prev.minimum), decouvert_prevu_le: c.prev.risqueDecouvert ? c.prev.premierSousSeuil : null } : null,
+      prevision: c.prev.possible ? { salaire_inclus: !c.prev.revenuNonCompte, jusqu_au: c.prev.au, solde_final: e(c.prev.soldeFinal), minimum: e(c.prev.minimum.solde ?? c.prev.minimum), decouvert_prevu_le: c.prev.risqueDecouvert ? c.prev.premierSousSeuil : null } : null,
       objectifs: S.d.objectifs.slice(0, 10).map((x) => ({ type: x.type, cible: e(x.cible), deja: e(x.deja), echeance: x.echeance || null })),
       travail: P ? { interim: P.interim, net_moyen: e(P.moyenneNet), heures_moyennes: P.moyenneHeures, net_par_heure: e(P.netHoraire), mois_en_cours: moisPaie(P.courant), mois_suivant: moisPaie(P.suivant) } : null,
     };
@@ -631,7 +644,7 @@
         else if (apres < Math.max(10000, (c.revenus || 0) * 0.1)) out.push('C’est possible mais serré : il vous reste ' + E(r) + ', il ne resterait que ' + E(apres) + ' pour finir le mois.');
         else out.push('Oui, a priori : il vous reste ' + E(r) + ' ce mois-ci, il resterait ' + E(apres) + '.');
       } else out.push('Je ne connais pas encore vos dépenses de ce mois : importez votre relevé pour une réponse sûre.');
-      if (c.prev.possible && c.prev.minimum && c.prev.minimum.solde - q.montant < 0) out.push('Attention : avec cet achat, votre compte passerait sous zéro autour du ' + dateFr(c.prev.minimum.jour) + '.');
+      if (c.prev.possible && c.prev.minimum && c.prev.minimum.solde - q.montant < 0) out.push('Attention : avec cet achat, votre compte passerait sous zéro autour du ' + dateFr(c.prev.minimum.jour) + (c.prev.revenuNonCompte ? ' (prévision calculée sans votre salaire estimé de ' + E(c.prev.revenuNonCompte.montant) + ', faute de date de versement connue)' : '') + '.');
       const ce = c.revenus && c.moy.possible ? M.capaciteEpargne(c.revenus, c.ch.total + c.mens, c.moy.courantes) : null;
       if (ce && ce.possible && ce.mensuelle > 0) out.push('Autre façon : en mettant ' + E(ce.mensuelle) + ' de côté par mois, vous l’auriez en ' + Math.ceil(q.montant / ce.mensuelle) + ' mois sans toucher au budget.');
       if (P && P.netHoraire) out.push('Cela représente environ ' + fmtH(MCPaie.heuresPour(q.montant, P)) + ' de travail.');
@@ -685,7 +698,7 @@
       if (d.flux.length && Number.isFinite(c.reste.reste)) out.push('• Il vous reste ' + E(c.reste.reste) + ' ce mois-ci');
       const ce = c.revenus && c.moy.possible ? M.capaciteEpargne(c.revenus, c.ch.total + c.mens, c.moy.courantes) : null;
       if (ce && ce.possible) out.push('• Capacité d’épargne : ' + E(ce.mensuelle) + ' par mois');
-      if (c.prev.possible) out.push('• Prévision : ' + (c.prev.risqueDecouvert ? 'risque de découvert le ' + dateFr(c.prev.premierSousSeuil) : 'pas de découvert prévu d’ici le ' + dateFr(c.prev.au)));
+      if (c.prev.possible) out.push('• Prévision : ' + (c.prev.risqueDecouvert ? 'risque de découvert le ' + dateFr(c.prev.premierSousSeuil) : 'pas de découvert prévu d’ici le ' + dateFr(c.prev.au)) + (c.prev.revenuNonCompte ? ' (calculée sans votre salaire estimé de ' + E(c.prev.revenuNonCompte.montant) + ', date de versement inconnue)' : ''));
       if (d.dettes.length) out.push('• Crédits : ' + E(d.dettes.reduce((s, x) => s + (x.capital || 0), 0)) + ' restant dus');
       if (c.epargne && Number.isFinite(c.epargne.montant)) out.push('• Épargne disponible : ' + E(c.epargne.montant));
       const dm = depensesPeriode('moyenne'), dp = dm.vide ? depensesPeriode('mois') : dm, top = parRacines(dp.par).slice(0, 2);
@@ -729,7 +742,7 @@
     if (type === 'prevision') {
       const p = c.prev;
       if (!p.possible) return p.raison + ' Par exemple : « Mon solde est de 850 € ».';
-      return (p.risqueDecouvert ? 'Risque de découvert le ' + dateFr(p.premierSousSeuil) + '. ' : 'Pas de découvert prévu d’ici le ' + dateFr(p.au) + '. ')
+      return (p.risqueDecouvert ? 'Risque de découvert le ' + dateFr(p.premierSousSeuil) + (p.revenuNonCompte ? ' — mais ce calcul ne compte pas votre salaire estimé d’après Mes heures (' + E(p.revenuNonCompte.montant) + '), faute de date de versement connue : s’il arrive avant cette date, ce risque peut disparaître. ' : '. ') : 'Pas de découvert prévu d’ici le ' + dateFr(p.au) + '. ')
         + 'Point le plus bas : ' + E(p.minimum.solde) + ' le ' + dateFr(p.minimum.jour) + '. Fiabilité : ' + p.fiabilite + '.\n' + p.hypotheses.join('\n');
     }
     if (type === 'sante') {
