@@ -154,6 +154,7 @@
     autre: { nom: 'Autre', groupe: 'envie', mots: [], sous: {
       retrait: ['Retrait d’espèces', ['retrait', 'dab', 'distributeur', 'especes', 'liquide']],
       virement: ['Virement à un proche', ['envoi d argent', 'lydia', 'paylib', 'wero']],
+      pret: ['Prêt à un proche (argent prêté)', ['pret accorde', 'argent prete', 'j ai prete', 'avance a un proche']],
       divers: ['Divers', []],
     } },
     // ---- Rentrées d'argent ----
