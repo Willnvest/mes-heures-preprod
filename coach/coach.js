@@ -75,9 +75,10 @@
     if (salaireMH) { revenus = ch.revenus - salaireDeclare + salaireMH; sourceRev = 'mes_heures'; }
     else if (ch.revenus > 0) { revenus = ch.revenus; sourceRev = 'declares'; }
     else if (moy.possible && moy.entrees > 0) { revenus = moy.entrees; sourceRev = 'releves'; }
-    // Salaire Mes Heures dans la prévision (faux découvert) : règle Willy du 26/12/2026 — les intérimaires
-    // Vernazza sont payés entre le 11 et le 13 du mois suivant le mois travaillé (hors acomptes).
-    // On compte donc chaque versement attendu à sa date prudente (le 13), marqué « estimé ».
+    // Salaire Mes Heures dans la prévision (faux découvert) : réglages de base posés par Willy le
+    // 26/12/2026 (règle nationale intérim, voir MCPaie.REGLAGES_VERSEMENT) — mois travaillé payé entre
+    // le 11 et le 13 du mois suivant, acompte déduit du solde. On compte chaque versement attendu à
+    // sa date prudente (fin de fourchette, le 13), marqué « estimé ».
     // Si un salaire est déjà déclaré en récurrent, on ne le compte pas deux fois.
     // S'il ne reste aucun versement dans la fenêtre, on signale le salaire comme non compté au lieu
     // de laisser la prévision descendre en silence.
@@ -92,7 +93,7 @@
       : 0;
     const prevusSalaire = !salaireDeclareDansFenetre && P && Array.isArray(P.versements) && finPrev
       ? P.versements.filter((v) => v.montant > 0 && v.au > solde.date && v.au <= finPrev)
-        .map((v) => ({ jour: v.au, montant: v.montant, sens: 'entree', libelle: 'Salaire estimé (Mes heures)', note: 'Salaire de ' + v.nomMois + ' estimé d’après Mes heures (' + E(v.montant) + ') compté le ' + dateFr(v.au) + ' : versement attendu entre le ' + dateFr(v.du) + ' et le ' + dateFr(v.au) + ' (règle Vernazza, hors acomptes), date prudente retenue.' }))
+        .map((v) => ({ jour: v.au, montant: v.montant, sens: 'entree', libelle: 'Salaire estimé (Mes heures)', note: 'Salaire de ' + v.nomMois + ' estimé d’après Mes heures (' + E(v.montant) + ') compté le ' + dateFr(v.au) + ' : versement attendu entre le ' + dateFr(v.du) + ' et le ' + dateFr(v.au) + ' (règle intérim : le mois travaillé est payé entre le 11 et le 13 du mois suivant), date prudente retenue' + (v.acompte > 0 ? ' ; acompte de ' + E(v.acompte) + ' déjà déduit de ce montant.' : '.') }))
       : [];
     const salaireNonCompte = !salaireDeclareDansFenetre && salaireMH && !prevusSalaire.length ? salaireMH : null;
     const notesPrev = salaireDeclare > 0 && !salaireDeclareDansFenetre && prevusSalaire.length
