@@ -196,7 +196,7 @@
 
   // ---------- Prévisions ----------
   // Solde jour par jour à partir d'un solde CONNU. Sans solde de départ, pas de prévision (on ne l'invente pas).
-  function prevision({ soldeDepart, dateSolde, jours = 45, recurrents = [], dettes = [], prevus = [], seuil = 0, courantesMensuelles = null }) {
+  function prevision({ soldeDepart, dateSolde, jours = 45, recurrents = [], dettes = [], prevus = [], seuil = 0, courantesMensuelles = null, revenuNonCompte = null }) {
     if (!Number.isFinite(soldeDepart) || !dateSolde) return { possible: false, raison: 'Il me faut le solde actuel de votre compte et sa date.' };
     const fin = ajouterJours(dateSolde, jours);
     const mouvements = [];
@@ -212,7 +212,8 @@
     // Dépenses courantes : moyenne réelle des derniers mois, répartie chaque semaine (hypothèse, pas une certitude).
     const parSemaine = courantesMensuelles > 0 ? entier((courantesMensuelles * 12) / 52) : 0;
     if (parSemaine) for (let d = ajouterJours(dateSolde, 7); d <= fin; d = ajouterJours(d, 7)) mouvements.push({ jour: d, montant: -parSemaine, libelle: 'Dépenses courantes (moyenne)', sur: false });
-    for (const p of prevus) if (p.jour > dateSolde && p.jour <= fin) mouvements.push({ jour: p.jour, montant: p.sens === 'entree' ? p.montant : -p.montant, libelle: p.libelle, sur: false });
+    const notesPrevus = [];
+    for (const p of prevus) if (p.jour > dateSolde && p.jour <= fin) { mouvements.push({ jour: p.jour, montant: p.sens === 'entree' ? p.montant : -p.montant, libelle: p.libelle, sur: false }); if (p.note && !notesPrevus.includes(p.note)) notesPrevus.push(p.note); }
     mouvements.sort((a, b) => (a.jour < b.jour ? -1 : a.jour > b.jour ? 1 : a.montant - b.montant));
     let solde = soldeDepart, min = { solde, jour: dateSolde }, premierSousSeuil = null;
     const courbe = [{ jour: dateSolde, solde }];
@@ -223,13 +224,21 @@
     }
     const total = mouvements.reduce((s, m) => s + Math.abs(m.montant), 0);
     const surs = mouvements.filter((m) => m.sur).reduce((s, m) => s + Math.abs(m.montant), 0);
-    const fiabilite = !mouvements.length ? 'faible' : surs / total >= 0.9 ? 'bonne' : surs / total >= 0.6 ? 'moyenne' : 'faible';
+    let fiabilite = !mouvements.length ? 'faible' : surs / total >= 0.9 ? 'bonne' : surs / total >= 0.6 ? 'moyenne' : 'faible';
+    // Revenu connu mais non compté (ex. salaire estimé sans date de versement connue) : on ne l'invente pas
+    // dans la courbe, mais on le signale partout où la prévision est lue, et la fiabilité ne peut pas être « bonne ».
+    const rnc = revenuNonCompte && Number.isFinite(revenuNonCompte.montant) && revenuNonCompte.montant > 0
+      ? { montant: revenuNonCompte.montant, libelle: revenuNonCompte.libelle || 'revenu estimé' } : null;
+    if (rnc && fiabilite === 'bonne') fiabilite = 'moyenne';
     return { possible: true, du: dateSolde, au: fin, soldeFinal: solde, minimum: min, risqueDecouvert: premierSousSeuil !== null, premierSousSeuil,
       mouvements, courbe, fiabilite,
+      revenuNonCompte: rnc,
       dettesSansDate,
       hypotheses: ['Solde de départ donné par vous le ' + dateSolde.split('-').reverse().join('/') + '.', 'Vos dépenses régulières et mensualités tombent aux dates indiquées.',
         parSemaine ? 'Dépenses courantes comptées à ' + euros(parSemaine) + ' par semaine (votre moyenne des derniers mois).' : 'Les dépenses courantes (courses, carburant…) ne sont pas comptées faute d’historique : le solde réel sera plus bas.']
-        .concat(dettesSansDate.length ? ['Mensualités non comptées faute de date de prélèvement : ' + dettesSansDate.join(', ') + '.'] : []) };
+        .concat(dettesSansDate.length ? ['Mensualités non comptées faute de date de prélèvement : ' + dettesSansDate.join(', ') + '.'] : [])
+        .concat(notesPrevus)
+        .concat(rnc ? ['Votre ' + rnc.libelle + ' (' + euros(rnc.montant) + ') n’est PAS compté dans cette prévision, faute de date de versement connue : s’il arrive dans la période, le solde réel sera plus haut d’autant, et un risque de découvert affiché peut disparaître.'] : []) };
   }
 
   // ---------- Dettes ----------
