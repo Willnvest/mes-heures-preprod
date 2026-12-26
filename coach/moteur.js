@@ -196,7 +196,7 @@
 
   // ---------- Prévisions ----------
   // Solde jour par jour à partir d'un solde CONNU. Sans solde de départ, pas de prévision (on ne l'invente pas).
-  function prevision({ soldeDepart, dateSolde, jours = 45, recurrents = [], dettes = [], prevus = [], seuil = 0, courantesMensuelles = null, revenuNonCompte = null }) {
+  function prevision({ soldeDepart, dateSolde, jours = 45, recurrents = [], dettes = [], prevus = [], seuil = 0, courantesMensuelles = null, revenuNonCompte = null, notes = [] }) {
     if (!Number.isFinite(soldeDepart) || !dateSolde) return { possible: false, raison: 'Il me faut le solde actuel de votre compte et sa date.' };
     const fin = ajouterJours(dateSolde, jours);
     const mouvements = [];
@@ -238,6 +238,7 @@
         parSemaine ? 'Dépenses courantes comptées à ' + euros(parSemaine) + ' par semaine (votre moyenne des derniers mois).' : 'Les dépenses courantes (courses, carburant…) ne sont pas comptées faute d’historique : le solde réel sera plus bas.']
         .concat(dettesSansDate.length ? ['Mensualités non comptées faute de date de prélèvement : ' + dettesSansDate.join(', ') + '.'] : [])
         .concat(notesPrevus)
+        .concat(Array.isArray(notes) ? notes.filter((n) => typeof n === 'string' && n) : [])
         .concat(rnc ? ['Votre ' + rnc.libelle + ' (' + euros(rnc.montant) + ') n’est PAS compté dans cette prévision, faute de date de versement connue : s’il arrive dans la période, le solde réel sera plus haut d’autant, et un risque de découvert affiché peut disparaître.'] : []) };
   }
 
