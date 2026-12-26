@@ -164,6 +164,18 @@
       ${r.revenusAVenir + r.revenusNonConfirmes ? ligne('<span class="petit">Revenus attendus, non comptés</span>', '<span class="petit">' + E(r.revenusAVenir + r.revenusNonConfirmes) + '</span>') : ''}
       ${r.estimationsNonComptees ? ligne('<span class="petit">Estimations, non comptées</span>', '<span class="petit">' + E(r.estimationsNonComptees) + '</span>') : ''}</ul>${hyp(r.hypotheses)}</section>`;
 
+    // Saisie rapide — visible sans ouvrir aucun menu : c'est LE geste quotidien (dépense en espèces,
+    // imprévu, don, prêt à un proche…). Tout ce qui est enregistré ici compte immédiatement dans le
+    // reste du mois et dans la prévision.
+    html += `<section class="carte"><h2>Ajouter une dépense ou une rentrée</h2>
+      <p class="petit">Le plus rapide : écrivez-la comme vous la diriez, dans l’onglet « Money coach » (« J’ai dépensé 20 € en espèces au marché », « J’ai prêté 50 € à Karim »). Ou utilisez ce formulaire — 10 secondes, et c’est compté partout.</p>
+      <form data-f="flux"><div class="grille2"><div><label>Montant (€)</label><input name="montant" inputmode="decimal" required placeholder="Ex. 20"></div>
+      <div><label>Sens</label><select name="sens"><option value="sortie">Dépense</option><option value="entree">Rentrée</option></select></div>
+      <div><label>Catégorie</label><select name="categorie">${optionsCat('courses')}</select></div>
+      <div><label>Date</label><input name="jour" type="date" value="${auj()}" max="${auj()}" required></div></div>
+      <label>Libellé (facultatif)</label><input name="libelle" maxlength="120" placeholder="Ex. Marché en espèces, don, prêt à un proche…">
+      <div class="rangee"><button class="btn">Ajouter</button></div></form></section>`;
+
     // Salaire d'après MES HEURES (lecture seule)
     const P = S.paie && S.paie.aDesDonnees ? S.paie : null;
     const hh = (h) => { const t = Math.round((h || 0) * 60); return Math.floor(t / 60) + ' h' + (t % 60 ? ' ' + String(t % 60).padStart(2, '0') : ''); };
@@ -215,7 +227,7 @@
       `${esc(f.libelle || nomCat(f.categorie))}<br><span class="petit">${dateFr(f.jour)} · ${esc(nomCat(f.categorie))}${f.statut === 'estime' ? ' · <span class="badge att">estimation</span>' : ''}${f.essai ? ' · <span class="badge gris">exemple</span>' : ''}</span>`,
       `<span class="${f.sens === 'entree' && !K.estTransfert(f.categorie) ? 'pos' : ''}">${K.estTransfert(f.categorie) ? '⇄' : f.sens === 'entree' ? '+' : '−'} ${E(f.montant)}</span>`,
       `<button class="btn mini doux" data-a="suppr" data-t="flux" data-id="${esc(f.id)}" aria-label="Supprimer">✕</button>`)).join('') + '</ul>' : '<p class="petit">Rien pour l’instant. Le plus simple : l’onglet Money coach, « J’ai dépensé 65 € au supermarché hier ».</p>'}
-      <details><summary>Ajouter une opération</summary><form data-f="flux"><div class="grille2"><div><label>Sens</label><select name="sens"><option value="sortie">Dépense</option><option value="entree">Rentrée</option></select></div>
+      <details><summary>Ajouter une opération (avec estimation)</summary><form data-f="flux"><div class="grille2"><div><label>Sens</label><select name="sens"><option value="sortie">Dépense</option><option value="entree">Rentrée</option></select></div>
         <div><label>Montant (€)</label><input name="montant" inputmode="decimal" required></div><div><label>Date</label><input name="jour" type="date" value="${auj()}" max="${auj()}" required></div>
         <div><label>Catégorie</label><select name="categorie">${optionsCat('courses')}</select></div></div><label>Libellé (facultatif)</label><input name="libelle" maxlength="120" placeholder="Ex. Boulangerie du marché">
         <label>Nature</label><select name="statut"><option value="reel">Réelle (déjà payée ou reçue)</option><option value="estime">Estimation (pas encore reçue)</option></select><div class="rangee"><button class="btn">Ajouter</button></div></form></details>
