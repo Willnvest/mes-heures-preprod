@@ -7,6 +7,19 @@
   const NOMS_MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 
   function decaler(y, m, n) { const t = y * 12 + (m - 1) + n; return { y: Math.floor(t / 12), m: (t % 12) + 1 }; }
+
+  // RÉGLAGES DE BASE des versements — posés par Willy le 26/12/2026, règle nationale de l'intérim en
+  // France (appliquée ici aux intérimaires Vernazza, seuls utilisateurs de Mes Heures). Le moteur ne
+  // devine rien : toute date de versement vient de ces réglages ou d'une donnée réelle, jamais d'ailleurs.
+  //  - Salaire : le mois travaillé est payé entre le 11 et le 13 du mois SUIVANT (ex. janvier → 11-13 février).
+  //  - Acompte : versé 24 à 48 h après que l'agence a reçu et validé la demande ; il est ensuite DÉDUIT
+  //    de la paie du mois (le versement du 11-13 n'est que le solde).
+  //  - Date prudente : tant que le jour exact dans la fourchette est inconnu, on compte le jour de FIN (13).
+  const REGLAGES_VERSEMENT = Object.freeze({
+    salaire: Object.freeze({ jourDebut: 11, jourFin: 13, moisSuivant: 1 }),
+    acompte: Object.freeze({ delaiMinHeures: 24, delaiMaxHeures: 48 }),
+    datePrudente: 'fin_de_fourchette',
+  });
   const netDe = (p) => (p && p.detail && p.detail.lignes ? p.detail.netAPayerCents : p ? p.netAfterTaxCents : null);
   const dureeMin = (s) => {
     const [h1, m1] = String(s.start || '').split(':').map(Number), [h2, m2] = String(s.end || '').split(':').map(Number);
@@ -35,7 +48,9 @@
       const cle = y + '-' + pad(m);
       const dansMois = shifts.filter((s) => s.date.startsWith(cle));
       let calc = null;
-      try { calc = E.computeMonth(shifts, etat.params, y, m, { detail: !!options.detail }); } catch (e) { calc = null; }
+      // L'acompte déjà reçu saisi dans Mes Heures (etat.adjust) est transmis au moteur : le net retenu
+      // est alors le net À PAYER (salaire moins acompte), c'est-à-dire le vrai solde versé le mois suivant.
+      try { calc = E.computeMonth(shifts, etat.params, y, m, { detail: !!options.detail, adjust: (etat.adjust && etat.adjust[cle]) || null }); } catch (e) { calc = null; }
       const heures = calc ? Math.round((calc.totals.paidMin / 60) * 100) / 100 : 0;
       const bulletin = etat.slips && Number.isFinite(etat.slips[y + '-' + m]) ? etat.slips[y + '-' + m] : null;
       const faits = dansMois.filter((s) => s.date <= aujourdhui), prevus = dansMois.filter((s) => s.date > aujourdhui);
@@ -43,6 +58,8 @@
         cle, y, m, nom: NOMS_MOIS[m - 1] + ' ' + y, decalage: n,
         heures, jours: calc ? calc.totals.workedDays : 0,
         brut: calc ? calc.pay.grossCents : null, net: calc ? netDe(calc.pay) : null,
+        // Acompte déjà déduit du net à payer (connu seulement si le moteur détaillé l'a calculé, sinon null = inconnu, pas zéro).
+        acompte: calc && calc.pay && calc.pay.detail ? (calc.pay.detail.acompteCents || 0) : null,
         bulletin,                         // net réel saisi depuis la fiche de paie, s'il existe
         joursFaits: faits.length, joursPrevus: prevus.length,
         heuresPrevues: Math.round(prevus.reduce((t, s) => t + (dureeMin(s) || 0), 0) / 6) / 10,
@@ -63,17 +80,16 @@
     const comparables = mois.filter((x) => x.bulletin !== null && x.net);
     const ecartBulletins = comparables.length ? Math.round(comparables.reduce((t, x) => t + (x.bulletin - x.net), 0) / comparables.length) : null;
     const variabilite = passes.length >= 2 ? (() => { const v = passes.map(netRetenu).filter(Number.isFinite); return v.length >= 2 ? Math.max(...v) - Math.min(...v) : null; })() : null;
-    // Versements de salaire attendus — règle donnée par Willy le 26/12/2026 : les intérimaires Vernazza
-    // reçoivent leur salaire entre le 11 et le 13 du mois SUIVANT le mois travaillé (hors acomptes).
-    // Pour chaque mois travaillé : fourchette [11, 13] du mois suivant, montant = net retenu (fiche si
-    // saisie, sinon estimation). La date prudente utilisée par la prévision est le 13.
+    // Versements de salaire attendus, calculés UNIQUEMENT depuis REGLAGES_VERSEMENT : fourchette
+    // [jourDebut, jourFin] du mois suivant le mois travaillé ; montant = net retenu (fiche si saisie,
+    // sinon estimation), qui est un net À PAYER quand un acompte saisi dans Mes Heures a été déduit.
     const versements = mois.filter((x) => !x.vide && (netRetenu(x) || 0) > 0).map((x) => {
-      const s = decaler(x.y, x.m, 1), mm = pad(s.m);
-      return { mois: x.cle, nomMois: x.nom, du: s.y + '-' + mm + '-11', au: s.y + '-' + mm + '-13', montant: netRetenu(x), estime: x.bulletin === null };
+      const s = decaler(x.y, x.m, REGLAGES_VERSEMENT.salaire.moisSuivant), mm = pad(s.m);
+      return { mois: x.cle, nomMois: x.nom, du: s.y + '-' + mm + '-' + pad(REGLAGES_VERSEMENT.salaire.jourDebut), au: s.y + '-' + mm + '-' + pad(REGLAGES_VERSEMENT.salaire.jourFin), montant: netRetenu(x), acompte: x.acompte, estime: x.bulletin === null };
     });
     return {
       mois, courant, suivant, moyenneNet, moyenneHeures, netHoraire, prochains, dernierJour: dernier,
-      ecartBulletins, variabilite, versements, interim: !!etat.interim, agence: etat.agency || null,
+      ecartBulletins, variabilite, versements, reglesVersement: REGLAGES_VERSEMENT, interim: !!etat.interim, agence: etat.agency || null,
       aDesDonnees: shifts.length > 0,
     };
   }
@@ -84,6 +100,6 @@
     return Math.ceil((montantCents / a.netHoraire) * 10) / 10;
   }
 
-  const API = { analyser, heuresPour, NOMS_MOIS };
+  const API = { analyser, heuresPour, NOMS_MOIS, REGLAGES_VERSEMENT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else racine.MCPaie = API;
 })(typeof self !== 'undefined' ? self : this);
