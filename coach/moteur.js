@@ -153,16 +153,22 @@
     for (let k = 1; k <= nbMois; k++) { const d = new Date(y, m - 1 - k, 1); mois.push(iso(d).slice(0, 7)); }
     const avecDonnees = mois.filter((mm) => (flux || []).some((f) => moisDe(f.jour) === mm && f.statut !== 'prevu' && f.statut !== 'estime'));
     if (!avecDonnees.length) return { possible: false, raison: 'Aucun mois complet enregistré.' };
-    let courantes = 0, indispensables = 0, entrees = 0;
+    // Dépenses EXCEPTIONNELLES (champ nature, migration mc-03) : elles comptent dans les totaux du mois
+    // et dans le reste réel, mais PAS dans la moyenne des dépenses courantes — sinon une réparation à
+    // 800 € gonflerait pour des mois le rythme hebdomadaire utilisé par la prévision. Sans le champ
+    // (anciennes données), tout est compté comme avant : rien n'est deviné.
+    const fluxCourantes = (flux || []).filter((f) => !(f.sens === 'sortie' && f.nature === 'exceptionnelle'));
+    let courantes = 0, indispensables = 0, entrees = 0, exceptionnelles = 0;
     for (const mm of avecDonnees) {
       const r = resumeMois(flux, mm); entrees += r.entrees;
-      for (const [c, v] of Object.entries(r.parRacine)) {
-        if (!FIXES.includes(c) && c !== 'epargne') courantes += v;
-        if (INDISPENSABLES.includes(c)) indispensables += v;
-      }
+      const rc = resumeMois(fluxCourantes, mm);
+      for (const [c, v] of Object.entries(rc.parRacine)) if (!FIXES.includes(c) && c !== 'epargne') courantes += v;
+      for (const [c, v] of Object.entries(r.parRacine)) if (INDISPENSABLES.includes(c)) indispensables += v;
+      exceptionnelles += (flux || []).filter((f) => moisDe(f.jour) === mm && f.sens === 'sortie' && f.nature === 'exceptionnelle' && f.statut !== 'prevu' && f.statut !== 'estime').reduce((s, f) => s + f.montant, 0);
     }
     const n = avecDonnees.length;
     return { possible: true, mois: avecDonnees, nbMois: n, courantes: entier(courantes / n), indispensablesVariables: entier(indispensables / n), entrees: entier(entrees / n),
+      exceptionnelles: entier(exceptionnelles / n),
       fiabilite: n >= 3 ? 'bonne' : n === 2 ? 'moyenne' : 'faible' };
   }
 
