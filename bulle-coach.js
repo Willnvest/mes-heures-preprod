@@ -45,7 +45,12 @@
 .mc-bulle-envoi{display:flex;gap:8px;padding:10px 14px;border-top:1px solid #2a3550}\
 .mc-bulle-envoi input{flex:1;background:#151d2e;border:1px solid #2a3550;border-radius:10px;color:#e8eef8;padding:11px;font-size:15px;min-width:0}\
 .mc-bulle-envoi button{background:#4a9eea;color:#fff;border:0;border-radius:10px;padding:0 16px;font-weight:700;cursor:pointer}\
-.mc-bulle-petit{font-size:13px}';
+.mc-bulle-petit{font-size:13px}\
+#mc-bulle-zone{position:fixed;left:50%;bottom:calc(30px + env(safe-area-inset-bottom));transform:translateX(-50%) scale(.85);z-index:65;display:none;flex-direction:column;align-items:center;gap:6px;color:#e8eef8;font:600 13px Manrope,system-ui,sans-serif;opacity:0;transition:opacity .15s ease,transform .15s ease;pointer-events:none}\
+#mc-bulle-zone.mc-visible{display:flex;opacity:1;transform:translateX(-50%) scale(1)}\
+#mc-bulle-zone .mc-cible{width:56px;height:56px;border-radius:50%;border:2px solid #e5534b;background:rgba(229,83,75,.18);display:flex;align-items:center;justify-content:center;font-size:22px;color:#ff9d97;transition:transform .12s ease,background .12s ease}\
+#mc-bulle-zone.mc-sur .mc-cible{background:#e5534b;color:#fff;transform:scale(1.18)}\
+#mc-bulle-btn.mc-ferme-cible{opacity:.8}';
 
   function el(html) { var d = document.createElement('div'); d.innerHTML = html; return d.firstElementChild; }
   function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -62,38 +67,69 @@
   function positionLue() { try { return JSON.parse(localStorage.getItem('mc-bulle-pos') || 'null'); } catch (e) { return null; } }
   function positionSauvee(x, y) { try { localStorage.setItem('mc-bulle-pos', JSON.stringify({ x: x, y: y })); } catch (e) {} }
 
+  // Fermeture façon Messenger : appui long sur la bulle, puis glisser vers la cible en bas
+  // de l'écran. La bulle reste fermée (localStorage) jusqu'au bouton de réactivation de Money Coach.
+  function bulleFermee() { try { return localStorage.getItem('mc-bulle-fermee') === '1'; } catch (e) { return false; } }
+  function fermerBulle() {
+    try { localStorage.setItem('mc-bulle-fermee', '1'); } catch (e) {}
+    var b = document.getElementById('mc-bulle-btn'), p = document.getElementById('mc-bulle-panel'), z = document.getElementById('mc-bulle-zone');
+    if (b) b.remove(); if (p) p.remove(); if (z) z.remove();
+    ouvert = false;
+  }
+
   function construire() {
     var style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
-    var btn = el('<button id="mc-bulle-btn" aria-label="Parler à Owni, votre coach Money Coach (bulle déplaçable)"><img src="' + AVATAR + '" alt="Owni, votre coach Money Coach"><span class="mc-point" title="Nouveau"></span></button>');
+    if (bulleFermee()) return; // fermée par l'utilisateur : seul Money Coach peut la réactiver
+    var btn = el('<button id="mc-bulle-btn" aria-label="Parler à Owni, votre coach Money Coach (déplaçable ; appui long puis glisser vers le bas pour fermer)"><img src="' + AVATAR + '" alt="Owni, votre coach Money Coach"><span class="mc-point" title="Nouveau"></span></button>');
     document.body.appendChild(btn);
+    var zone = el('<div id="mc-bulle-zone" aria-hidden="true"><div class="mc-cible">✕</div><span>Relâcher pour fermer</span></div>');
+    document.body.appendChild(zone);
     var sauvegardee = positionLue();
     if (sauvegardee) placer(btn, sauvegardee.x, sauvegardee.y);
-    var depart = null, glisse = false;
+    var depart = null, glisse = false, maintien = null, modeFermeture = false, surZone = false;
+    function quitterModeFermeture() {
+      if (maintien) { clearTimeout(maintien); maintien = null; }
+      modeFermeture = false; surZone = false;
+      btn.classList.remove('mc-ferme-cible'); zone.classList.remove('mc-visible'); zone.classList.remove('mc-sur');
+    }
     btn.addEventListener('pointerdown', function (ev) {
       var r = btn.getBoundingClientRect();
       depart = { px: ev.clientX, py: ev.clientY, bx: r.left, by: r.top };
       glisse = false;
       try { btn.setPointerCapture(ev.pointerId); } catch (e) {}
+      maintien = setTimeout(function () {
+        modeFermeture = true; btn.classList.add('mc-ferme-cible'); zone.classList.add('mc-visible');
+        if (navigator.vibrate) { try { navigator.vibrate(15); } catch (e) {} }
+      }, 350);
     });
     btn.addEventListener('pointermove', function (ev) {
       if (!depart) return;
       var dx = ev.clientX - depart.px, dy = ev.clientY - depart.py;
       if (!glisse && Math.abs(dx) + Math.abs(dy) < 8) return;
+      if (!modeFermeture && maintien) { clearTimeout(maintien); maintien = null; } // glisser rapide = déplacement simple, pas une fermeture
       glisse = true; btn.classList.add('mc-glisse');
       placer(btn, depart.bx + dx, depart.by + dy);
+      if (modeFermeture) {
+        var zb = zone.querySelector('.mc-cible').getBoundingClientRect(), bb = btn.getBoundingClientRect();
+        var dist = Math.hypot((bb.left + bb.width / 2) - (zb.left + zb.width / 2), (bb.top + bb.height / 2) - (zb.top + zb.height / 2));
+        surZone = dist < 78; zone.classList.toggle('mc-sur', surZone);
+      }
     });
     function finir(ev) {
       if (!depart) return;
-      var etaitGlisse = glisse; depart = null; glisse = false; btn.classList.remove('mc-glisse');
+      var etaitGlisse = glisse, etaitFermeture = modeFermeture, etaitSurZone = surZone;
+      depart = null; glisse = false; btn.classList.remove('mc-glisse');
+      quitterModeFermeture();
+      if (etaitFermeture && etaitSurZone) { fermerBulle(); return; }
       if (etaitGlisse) {
         var r = btn.getBoundingClientRect();
         var x = (r.left + 29 < window.innerWidth / 2) ? 10 : window.innerWidth - 68;
         var p = placer(btn, x, r.top);
         positionSauvee(p.x, p.y);
-      } else basculer();
+      } else if (!etaitFermeture) basculer();
     }
     btn.addEventListener('pointerup', finir);
-    btn.addEventListener('pointercancel', function () { depart = null; glisse = false; btn.classList.remove('mc-glisse'); });
+    btn.addEventListener('pointercancel', function () { depart = null; glisse = false; btn.classList.remove('mc-glisse'); quitterModeFermeture(); });
     window.addEventListener('resize', function () { var s = positionLue(); if (s) placer(btn, s.x, s.y); });
     var panel = el('<section id="mc-bulle-panel" aria-label="Money Coach"><div class="mc-bulle-tete"><div class="mc-owni"><img src="' + AVATAR + '" alt=""><div><b>Owni</b><span>Votre coach Money Coach</span></div></div><div class="mc-actions"><button type="button" id="mc-bulle-menu" aria-label="Menu">⋯</button><button type="button" id="mc-bulle-fermer" aria-label="Fermer">✕</button></div></div><div class="mc-bulle-corps" id="mc-bulle-corps"><p>Chargement…</p></div><div class="mc-bulle-envoi" id="mc-bulle-envoi" hidden><input id="mc-bulle-saisie" type="text" placeholder="Votre question à Owni…" autocomplete="off"><button type="button" id="mc-bulle-go">Envoyer</button></div></section>');
     panel.querySelector('#mc-bulle-fermer').addEventListener('click', basculer);

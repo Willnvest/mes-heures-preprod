@@ -474,6 +474,9 @@
     } else {
       h += `<div class="suggestions">${GUIDE_EXEMPLES.map((t) => `<button data-a="exemple" data-texte="${esc(t)}">${esc(t)}</button>`).join('')}</div>`;
     }
+    h += `<h3>La bulle Owni dans Mes heures</h3>
+      <p class="petit">Pour fermer la bulle : restez appuyé dessus, puis glissez-la vers le bas de l’écran et relâchez sur la croix. Pour la faire réapparaître :</p>
+      <div class="rangee"><button class="btn doux" data-a="reactiver-bulle">Réactiver la bulle dans Mes heures</button></div>`;
     return h + '</section>';
   }
 
@@ -552,6 +555,7 @@
     return `<section class="carte"><h2>Ce que je sais de vous</h2>${d.memoire.length ? '<ul class="lignes">' + d.memoire.map((x) => ligne(`${esc(lib[x.cle] || x.cle)}<br><span class="petit">${val(x.valeur)}</span>`, '', `<button class="btn mini doux" data-a="suppr" data-t="memoire" data-id="${esc(x.id)}">Oublier</button>`)).join('') + '</ul>' : '<p class="petit">Rien en mémoire.</p>'}
       <p class="petit">Je ne garde ni la conversation ni vos messages : seulement les informations que vous avez confirmées.</p></section>
       <section class="carte"><h2>Mes données</h2><div class="rangee"><button class="btn doux" data-a="exporter">Télécharger mon rapport</button><button class="btn doux" data-a="exemple">Charger un exemple fictif</button><button class="btn doux" data-a="effacerExemple">Effacer l’exemple</button></div>
+      <div class="rangee"><button class="btn doux" data-a="reactiver-bulle">Réactiver la bulle Owni dans Mes heures</button></div><p class="petit">La bulle se ferme depuis Mes heures : appui long dessus, puis glisser vers le bas de l’écran.</p>
       <details><summary>Effacer toutes mes données MONEY COACH</summary><p class="petit">Définitif. Vos données Mes heures (heures, paie) ne sont pas touchées.</p><form data-f="effacer" class="rangee"><input name="conf" placeholder="Tapez EFFACER" autocomplete="off" style="flex:1" aria-label="Confirmation"><button class="btn danger">Effacer</button></form></details></section>
       ${S.etat && S.etat.administrateur ? `<section class="carte"><h2>Administration de la bêta</h2><p class="petit">Accès réservé à votre compte (administrateur + double authentification), contrôlé par le serveur.</p><div class="rangee"><button class="btn danger" data-a="eteindre">Éteindre MONEY COACH</button><button class="btn doux" data-a="journal">Journal des accès</button>${S.ia ? `<button class="btn doux" data-a="${S.ia.active ? 'iaCouper' : 'iaAllumer'}">${S.ia.active ? 'Couper l’IA' : 'Allumer l’IA'}</button>` : ''}</div>
         ${S.journal ? '<ul class="lignes">' + S.journal.map((j) => ligne(`${esc(j.action)}${j.objet ? ' · ' + esc(j.objet) : ''}`, `<span class="petit">${esc(new Date(j.at).toLocaleString('fr-FR'))}</span>`)).join('') + '</ul>' : ''}</section>` : ''}`;
@@ -1011,6 +1015,7 @@
       else if (a === 'dire') await dire(b.dataset.texte);
       else if (a === 'exemple') { S.onglet = 'coach'; afficher(); await dire(b.dataset.texte); }
       else if (a === 'voir-guide') ouvrirGuide();
+      else if (a === 'reactiver-bulle') { try { localStorage.removeItem('mc-bulle-fermee'); } catch (e) {} toast('La bulle Owni réapparaîtra dans Mes heures.'); }
       else if (a === 'guide-retour') { S.vue = S.vueGuideRetour || 'ferme'; afficher(); }
       else if (a === 'suppr') { if (confirm('Supprimer cet élément ?')) { await api.supprimer(b.dataset.t, b.dataset.id); await recharger(); toast('Supprimé.'); } }
       else if (a === 'piste') {
