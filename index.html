@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Mes heures">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'; connect-src 'self' https://mrkplkaornwpowbfyhhy.supabase.co wss://mrkplkaornwpowbfyhhy.supabase.co; img-src 'self' data: blob:; worker-src 'self'; script-src 'self' 'sha256-wgeFXPJ3g60F8+tTzFRDM2rk2eWzDi6mze6vLjHnVK0='">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'; connect-src 'self' https://mrkplkaornwpowbfyhhy.supabase.co wss://mrkplkaornwpowbfyhhy.supabase.co; img-src 'self' data: blob:; worker-src 'self'; script-src 'self' 'sha256-bnvB3DdSwjpLcnlKdIvt1iLx4mBd1XpJgxo7io8oBHg='">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <style>
 @font-face{font-family:'Manrope';font-style:normal;font-weight:500 800;font-display:swap;src:url(vendor/manrope-latin.woff2) format('woff2')}
@@ -115,6 +115,7 @@ label.filebtn{flex-direction:row;align-items:center;justify-content:center;font-
 #tabs{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}#tabs:empty{display:none}
 #tabs button{flex:1;border:0;background:none;min-height:62px;padding:8px 4px;font:700 12.5px Manrope,sans-serif;color:var(--mut);display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer}
 #tabs svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}#tabs button.on{color:var(--blue)}
+#tabs button{position:relative}.tab-new{position:absolute;top:4px;right:calc(50% - 30px);background:#e6b43c;color:#0d1320;font-size:9.5px;font-weight:800;padding:2px 6px;border-radius:99px;letter-spacing:.3px}
 #toast{pointer-events:none;position:fixed;left:16px;right:16px;bottom:calc(80px + env(safe-area-inset-bottom));z-index:9;max-width:560px;margin:0 auto;background:var(--ink);color:var(--bg);padding:14px 16px;border-radius:14px;font-weight:700;opacity:0;visibility:hidden;transform:translateY(12px);transition:.25s}
 #toast.show{opacity:1;visibility:visible;transform:none}#toast.bad{background:var(--org);color:#fff}
 #modal{position:fixed;inset:0;z-index:10;background:rgb(0 0 0/.45);display:none;align-items:flex-end;justify-content:center}#modal.show{display:flex}
@@ -135,6 +136,7 @@ body.locked>*:not(#lockscreen):not(#toast):not(#modal){display:none!important}#l
 <script src="vendor/xlsx.full.min.js"></script>
 <script src="vendor/jspdf.umd.min.js"></script>
 <script src="vendor/jspdf.plugin.autotable.min.js"></script>
+<script src="bulle-coach.js" defer></script>
 <script>
 const LOGO = '<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="18" fill="#14365C"/><circle cx="32" cy="34" r="17" fill="none" stroke="#fff" stroke-width="4"/><path d="M32 23v11l7 5" fill="none" stroke="#FF9F43" stroke-width="4" stroke-linecap="round"/><path d="M27 9h10" stroke="#fff" stroke-width="4" stroke-linecap="round"/></svg>';
 const MIN_PER_DAY = 1440;
@@ -2964,7 +2966,7 @@ function fiabiliteHtml(p) {
 }
 
 /* ====================== Affichage ====================== */
-const TABS = [['mois', 'Mes heures', '<path d="M4 6h16M4 12h16M4 18h10"/>'], ['salaire', 'Mon salaire', '<path d="M12 3v18M16.5 7.5c-1-1.3-2.6-2-4.5-2-2.5 0-4.5 1.3-4.5 3.2 0 4.3 9 2.3 9 6.6 0 1.9-2 3.2-4.5 3.2-2 0-3.6-.8-4.5-2.1"/>'], ['profil', 'Profil', '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.4-4 4.4-6 8-6s6.6 2 8 6"/>'], ['reglages', 'Réglages', '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>']];
+const TABS = [['mois', 'Mes heures', '<path d="M4 6h16M4 12h16M4 18h10"/>'], ['salaire', 'Mon salaire', '<path d="M12 3v18M16.5 7.5c-1-1.3-2.6-2-4.5-2-2.5 0-4.5 1.3-4.5 3.2 0 4.3 9 2.3 9 6.6 0 1.9-2 3.2-4.5 3.2-2 0-3.6-.8-4.5-2.1"/>'], ['coach', 'Money Coach', '<path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.7a8.5 8.5 0 1 1 16.1-3.8z"/>'], ['profil', 'Profil', '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.4-4 4.4-6 8-6s6.6 2 8 6"/>'], ['reglages', 'Réglages', '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>']];
 const TITLES = { coller: 'Coller mon planning', jour: 'Mes heures du jour', releve: 'Télécharger mon relevé', confidentialite: 'Confidentialité' };
 function render() {
   if (sb && !store.user && !['newpass', 'oubli', 'lienko'].includes(S.view)) S.view = 'compte';
@@ -2987,7 +2989,7 @@ function render() {
   for (const k in keep) { const [id, n] = k.split('/'); const i = document.querySelector(`#${id} input[name="${n}"]`); if (i && !i.value) { i.value = keep[k][0]; if (id === 'f-newpass' && n !== 'code') i.type = keep[k][1]; } }
   if (Object.keys(keep).some((k) => k.startsWith('f-newpass')) && $('#f-newpass [name=pw]')?.type === 'text') { const b = $('[data-a=pwshow]'); if (b) { b.setAttribute('aria-pressed', 'true'); b.textContent = 'Masquer les mots de passe'; } }
   const inTab = TABS.some(([k]) => k === S.view);
-  $('#tabs').innerHTML = D() && inTab ? TABS.filter(([k]) => k === 'mois' || on(VIEW_FEATURE[k])).map(([k, l, ic]) => `<button class="${S.view === k ? 'on' : ''}" data-go="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg>${l}</button>`).join('') : '';
+  $('#tabs').innerHTML = D() && inTab ? TABS.filter(([k]) => k === 'mois' || k === 'coach' || on(VIEW_FEATURE[k])).map(([k, l, ic]) => `<button class="${S.view === k ? 'on' : ''}" data-go="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg>${l}${k === 'coach' ? '<span class="tab-new">Nouveau</span>' : ''}</button>`).join('') : '';
   $('#top').innerHTML = TITLES[S.view] ? `<button class="back" data-a="back" aria-label="Retour">‹</button>${TITLES[S.view]}` : '';
   $('#top').hidden = !TITLES[S.view];
   document.body.dataset.view = S.view; document.body.classList.toggle('selmode', !!(S.sel && S.view === 'mois'));
@@ -3010,6 +3012,7 @@ function guardOn(type) { if (!NAV.ready) return; NAV.guards.push(type); navPush(
 function guardOff(type) { const k = NAV.guards.lastIndexOf(type); if (k < 0) return; NAV.guards.splice(k, 1); unwindTo(NAV.idx - 1); }
 function initNav() { try { history.replaceState({ mh: 0, i: 0 }, ''); NAV.ready = true; } catch (e) {} }
 function go(v, how) {
+  if (v === 'coach') { location.href = 'coach/accueil.html'; return; }
   if (v !== S.view) {
     S.unlock = false; S.profEdit = false; S.acc = null;
     if (NOHIST.has(v)) { NAV.stack = []; NAV.guards = []; unwindTo(0); }

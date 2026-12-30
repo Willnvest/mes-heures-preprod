@@ -29,7 +29,7 @@
   }
   async function entrer() {
     S.etat = await api.etat();
-    [S.ia, S.abo, S.credits] = await Promise.all([api.iaEtat(), api.abonnement(), api.creditsInfo()].map((p) => p.catch(() => null)));
+    [S.ia, S.abo, S.credits, S.licences] = await Promise.all([api.iaEtat(), api.abonnement(), api.creditsInfo(), api.licenceEtat()].map((p) => p.catch(() => null)));
     if (!S.etat.acces) { S.vue = 'ferme'; return afficher(); }
     S.d = await api.charger();
     S.paie = await chargerPaie();
@@ -131,7 +131,7 @@
       const e = S.etat || {};
       main.innerHTML = e.administrateur && !e.actif
         ? `<section class="carte"><h2>MONEY COACH est éteint</h2><p>Le module est installé mais coupé. Vous seul (administrateur avec double authentification) pouvez l’allumer. Personne d’autre n’y aura accès.</p><div class="rangee"><button class="btn" data-a="allumer">Allumer MONEY COACH</button></div></section>`
-        : `<section class="carte"><h2>Accès réservé</h2><p>MONEY COACH est en bêta privée et n’est pas ouvert à ce compte.</p><p class="petit">Administrateur : connectez-vous avec la double authentification.</p></section>` + vueAbonnement();
+        : vueActivation() + vueAbonnement();
       return;
     }
     document.querySelectorAll('#onglets button').forEach((b) => { if (b.dataset.onglet === S.onglet) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
@@ -421,7 +421,7 @@
       travail: P ? { interim: P.interim, net_moyen: e(P.moyenneNet), heures_moyennes: P.moyenneHeures, net_par_heure: e(P.netHoraire), mois_en_cours: moisPaie(P.courant), mois_suivant: moisPaie(P.suivant) } : null,
     };
   }
-  const REFUS_IA = { quota_jour: 'Vous avez atteint le nombre de réponses par IA pour aujourd’hui.', quota_mois: 'Vous avez atteint le nombre de réponses par IA pour ce mois-ci.' };
+  const REFUS_IA = { quota_jour: 'Vous avez atteint le nombre de réponses par IA pour aujourd’hui.', quota_mois: 'Vous avez atteint le nombre de réponses par IA pour ce mois-ci.', essai_ia: 'Vos 10 questions d’essai sont terminées. Activez votre abonnement pour continuer à discuter avec le coach.' };
   // Demande une réponse à l'IA ; en cas de refus ou de panne, la réponse calculée par les règles est donnée.
   async function demanderIA(question, calcul, historique) {
     S.iaEnCours = true; afficher();
@@ -433,6 +433,28 @@
   }
 
   // ---------- Abonnement (page de paiement Stripe) ----------
+  // Activation par licence à numéro unique (migration 07) : essai gratuit de 7 jours via la licence
+  // provisoire, licence définitive après le paiement. Le numéro se colle ici ou dans la bulle de Mes heures.
+  function vueActivation() {
+    const L = S.licences || {}, p = L.provisoire, d = L.definitive, jour = (x) => new Date(x).toLocaleDateString('fr-FR');
+    let h = '<section class="carte"><h2>Activez MONEY COACH</h2>';
+    if (L.essai_en_cours && p) {
+      h += `<p><b>Votre essai gratuit est en cours</b> jusqu’au ${jour(p.expire_le)}, avec 10 questions au coach incluses. Après l’essai, l’abonnement ci-dessous prend le relais — vos données sont conservées.</p>`;
+    } else if (d && !d.activee_le) {
+      h += `<p>Votre paiement est confirmé. <b>Collez votre numéro de licence définitive</b> ci-dessous pour activer Money Coach : il figure dans l’e-mail de confirmation de votre licence.</p>`;
+    } else if (d && d.activee_le) {
+      h += `<p>Votre licence définitive est activée. Si l’accès ne s’ouvre pas encore, c’est que le service n’est pas ouvert au public pour le moment.</p>`;
+    } else if (p && !p.activee_le) {
+      h += `<p>Voici votre <b>licence provisoire gratuite</b>. Copiez ce numéro, puis collez-le ci-dessous — ou dans la bulle Money Coach de Mes heures : votre essai de 7 jours démarre à l’activation.</p><p><b style="font-size:20px;letter-spacing:1px">${esc(p.numero)}</b></p>`;
+    } else if (p && p.activee_le) {
+      h += `<p>Votre essai gratuit est terminé. Pour continuer avec le coach, souscrivez ci-dessous : votre numéro de licence définitive vous sera envoyé par e-mail de confirmation.</p>`;
+    } else {
+      h += `<p>Essayez Money Coach <b>gratuitement pendant 7 jours</b> : recevez votre licence provisoire à numéro unique, collez-la ci-dessous ou dans la bulle de Mes heures, et l’essai démarre. Aucune carte bancaire demandée, un seul essai par compte.</p><div class="rangee"><button class="btn" data-a="licence-recevoir">Recevoir ma licence d’essai</button></div>`;
+    }
+    h += `<label class="petit" for="num-licence">Votre numéro de licence</label><input id="num-licence" autocomplete="off" autocapitalize="characters" placeholder="MC-P-______-______" style="width:100%;margin:6px 0 10px"><div class="rangee"><button class="btn" data-a="licence-activer">Activer</button></div>
+      <p class="petit"><a href="accueil.html">Découvrir Money Coach : à quoi il sert, ses tarifs, comment ça marche</a></p></section>`;
+    return h;
+  }
   function vueAbonnement() {
     const a = S.abo; if (!a) return '';
     const essai = a.statut !== 'aucun' && !a.reel, ouvert = a.fin_acces && new Date(a.fin_acces) > new Date();
@@ -441,7 +463,7 @@
     const etat = a.statut === 'aucun' ? '' : a.statut === 'impaye' ? 'Le dernier paiement n’est pas passé. Mettez à jour votre carte dans « Gérer mon abonnement ».'
       : a.statut === 'actif' && ouvert ? (a.resilie_le ? 'Résilié : accès jusqu’au ' + jour(a.fin_acces) + '. Vos données sont conservées au moins jusqu’au ' + jour(a.conserver_jusqu_au) + '.' : 'Actif. Prochain paiement le ' + jour(a.fin_acces) + '.')
       : 'Terminé.' + (a.conserver_jusqu_au ? ' Vos données sont conservées au moins jusqu’au ' + jour(a.conserver_jusqu_au) + '.' : '');
-    return `<section class="carte"><h2>Mon abonnement</h2>${essai ? '<p class="petit"><b>Paiement de test :</b> aucun argent réel, aucun accès ouvert.</p>' : ''}${etat ? `<p>${esc(etat)}</p>` : ''}
+    return `<section class="carte"><h2>Mon abonnement</h2>${essai ? '<p class="petit"><b>Paiement de test :</b> aucun argent réel, aucun accès ouvert.</p>' : ''}${etat ? `<p>${esc(etat)}</p>` : ''}${S.licences && S.licences.definitive ? `<p class="petit">Votre licence définitive : <b>${esc(S.licences.definitive.numero)}</b> — c’est ce numéro qui active la bulle Money Coach dans Mes heures.</p>` : ''}
       ${a.peut_souscrire && !(ouvert && a.statut !== 'annule') ? '<p>19,90 € TTC le premier mois (licence de 10 € + abonnement de 9,90 €), puis 9,90 € TTC par mois. Sans engagement, résiliable à tout moment.</p><div class="rangee"><button class="btn" data-a="souscrire">Voir la page de paiement</button></div>' : ''}
       ${a.statut !== 'aucun' ? '<div class="rangee"><button class="btn doux" data-a="gererAbo">Gérer mon abonnement ou résilier</button></div>' : ''}${vueCredits(a, ouvert)}</section>`;
   }
@@ -932,6 +954,17 @@
       else if (a === 'credits') {
         const r = await api.paiement('credits', b.dataset.f);
         if (r.url) location.assign(r.url); else toast(REFUS_PAIEMENT[r.refus] || 'Paiement indisponible pour le moment. Réessayez plus tard.', true);
+      }
+      else if (a === 'licence-recevoir') {
+        S.licences = S.licences || {}; S.licences.provisoire = await api.licenceProvisoire(); afficher();
+        if (S.licences.provisoire) toast('Voici votre licence provisoire : copiez le numéro, puis activez-le.'); else toast('Licence indisponible pour le moment. Réessayez plus tard.', true);
+      }
+      else if (a === 'licence-activer') {
+        const champ = document.getElementById('num-licence'), numero = champ ? champ.value.trim() : '';
+        if (!numero) { toast('Collez d’abord votre numéro de licence.', true); return; }
+        const r = await api.licenceActiver(numero);
+        if (r && r.ok) { toast(r.type === 'provisoire' ? 'Licence activée : votre essai de 7 jours commence maintenant.' : 'Licence définitive activée. Bienvenue !'); await entrer(); }
+        else toast(r && r.refus === 'LICENCE_EXPIREE' ? 'Cette licence provisoire est expirée.' : 'Ce numéro ne correspond à aucune de vos licences. Vérifiez-le et réessayez.', true);
       }
       else if (a === 'dire') await dire(b.dataset.texte);
       else if (a === 'suppr') { if (confirm('Supprimer cet élément ?')) { await api.supprimer(b.dataset.t, b.dataset.id); await recharger(); toast('Supprimé.'); } }

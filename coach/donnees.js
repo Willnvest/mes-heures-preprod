@@ -109,6 +109,10 @@
     async iaDemander(corps) { return appeler('coach-ia', corps); },
     async abonnement() { const r = await sb.rpc('mc_mon_abonnement'); return r.error ? null : r.data; },
     async creditsInfo() { const r = await sb.rpc('mc_ia_credits_info'); return r.error ? null : r.data; },
+    // Licences à numéro unique et essai de 7 jours (migration 07).
+    async licenceEtat() { const r = await sb.rpc('mc_licence_etat'); return r.error ? null : r.data; },
+    async licenceProvisoire() { const r = await sb.rpc('mc_licence_provisoire'); return r.error ? null : r.data; },
+    async licenceActiver(numero) { const r = await sb.rpc('mc_licence_activer', { p_numero: numero }); return r.error ? { ok: false, refus: 'INDISPONIBLE' } : r.data; },
     async paiement(action, formule) {
       const r = await appeler('coach-paiement', { action, formule: formule || undefined });
       if (r.refus) return r;
