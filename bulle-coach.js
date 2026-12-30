@@ -165,21 +165,33 @@
 
   // Owni se présente en entier à la toute première utilisation (une seule fois par appareil),
   // résume ce qu'elle peut faire, puis oriente vers la première demande.
-  var PRESENTATION = 'Bonjour, je suis Owni, votre coach budget Money Coach.\n\n'
+  var PRESENTATION = 'Bonjour, je suis Owni, Money Coach.\n\n'
     + 'Je peux prévoir vos découverts avant qu’ils arrivent, calculer votre vrai reste à vivre jusqu’à la paie, '
     + 'vous aider à demander un acompte au bon montant et au bon moment, comparer vos offres (énergie, assurance, téléphone…) '
     + 'et vous proposer un plan concret pour remettre vos comptes d’équerre.\n\n'
     + 'Pour commencer, dites-moi simplement ce qui vous préoccupe, par exemple : « Est-ce que je risque d’être à découvert ce mois-ci ? » '
     + 'ou « Combien puis-je mettre de côté sans me mettre en difficulté ? »';
 
+  // Tutoriel de prise en main, en bulles astuces numérotées, montré à la première utilisation :
+  // l'utilisateur sait quoi faire et où, avant de dépenser ses questions d'essai.
+  var ETAPES = [
+    'Étape 1 — Commencez par vos chiffres. Dans l’application Money Coach (onglet « Mon argent »), ajoutez vos revenus et vos charges, ou importez un relevé : plus vos chiffres sont complets, plus mes réponses sont justes.',
+    'Étape 2 — Posez-moi vos questions ici, une par une. Pendant l’essai, vous avez 10 questions : une question claire sur un sujet précis vaut bien mieux qu’une longue question floue.',
+    'Étape 3 — Explorez l’application : « Mes économies » compare vos offres et traque les économies possibles, « Mon abonnement » affiche votre solde de questions et vos crédits.',
+    'Étape 4 — Si l’essai vous convainc, la licence définitive (19,90 € le premier mois, puis 9,90 € par mois, sans engagement) vous donne 100 questions par mois et un suivi continu de votre budget.'
+  ];
+  var premiereFois = false;
+
   function vueChat() {
     var L = (etat && etat.licences) || {};
     if (!messages.length) {
       var premiere = false;
       try { premiere = !localStorage.getItem('mc-owni-bonjour'); if (premiere) localStorage.setItem('mc-owni-bonjour', '1'); } catch (e) {}
+      premiereFois = premiere;
       var intro = premiere ? PRESENTATION : 'Bonjour, c’est Owni. Posez-moi votre question sur votre budget, vos charges ou votre paie.';
       if (L.essai_en_cours && L.provisoire) intro += '\n\nVotre essai gratuit court jusqu’au ' + jour(L.provisoire.expire_le) + ' (10 questions incluses).';
       messages.push({ qui: 'coach', texte: intro });
+      if (premiere) for (var i = 0; i < ETAPES.length; i++) messages.push({ qui: 'coach', texte: ETAPES[i] });
     }
     pied(true); dessinerMessages();
   }
@@ -192,7 +204,16 @@
   }
 
   function dessinerMessages() {
-    corps('<div class="mc-bulle-msgs">' + htmlMessages() + '</div><p class="mc-bulle-petit">Conversation rapide : pour vos chiffres complets et vos relevés, <a href="coach/">ouvrez Money Coach</a>.</p>');
+    var h = '<div class="mc-bulle-msgs">' + htmlMessages() + '</div>';
+    if (premiereFois && !messages.some(function (m) { return m.qui === 'moi'; })) {
+      h += '<p><b>Pour votre première question, touchez un exemple :</b></p>'
+        + '<button class="mc-bulle-btn doux" type="button" data-ex="Est-ce que je risque d’être à découvert ce mois-ci ?">Est-ce que je risque d’être à découvert ce mois-ci ?</button>'
+        + '<button class="mc-bulle-btn doux" type="button" data-ex="Combien puis-je mettre de côté sans me mettre en difficulté ?">Combien puis-je mettre de côté sans me mettre en difficulté ?</button>';
+    }
+    h += '<p class="mc-bulle-petit">Conversation rapide : pour vos chiffres complets et vos relevés, <a href="coach/">ouvrez Money Coach</a>.</p>';
+    corps(h);
+    var exs = document.querySelectorAll('#mc-bulle-corps [data-ex]');
+    for (var i = 0; i < exs.length; i++) exs[i].addEventListener('click', function () { envoyer(this.getAttribute('data-ex')); });
     var c = document.getElementById('mc-bulle-corps'); c.scrollTop = c.scrollHeight;
   }
 
@@ -226,9 +247,10 @@
     });
   }
 
-  async function envoyer() {
+  async function envoyer(texteForce) {
     if (envoi) return;
-    var saisie = document.getElementById('mc-bulle-saisie'), q = saisie.value.trim();
+    var saisie = document.getElementById('mc-bulle-saisie');
+    var q = (typeof texteForce === 'string' && texteForce) ? texteForce : saisie.value.trim();
     if (!q) return;
     envoi = true; saisie.value = '';
     messages.push({ qui: 'moi', texte: q });
