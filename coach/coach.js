@@ -487,7 +487,7 @@
     const val = (v) => (v && typeof v.oui === 'boolean' ? (v.oui ? 'Acceptées' : 'Refusées') + (v.date ? ' le ' + dateFr(v.date) : '') : v && Number.isFinite(v.montant) ? E(v.montant) + (v.date ? ' (au ' + dateFr(v.date) + ')' : '') : esc(JSON.stringify(v)));
     return `<section class="carte"><h2>Ce que je sais de vous</h2>${d.memoire.length ? '<ul class="lignes">' + d.memoire.map((x) => ligne(`${esc(lib[x.cle] || x.cle)}<br><span class="petit">${val(x.valeur)}</span>`, '', `<button class="btn mini doux" data-a="suppr" data-t="memoire" data-id="${esc(x.id)}">Oublier</button>`)).join('') + '</ul>' : '<p class="petit">Rien en mémoire.</p>'}
       <p class="petit">Je ne garde ni la conversation ni vos messages : seulement les informations que vous avez confirmées.</p></section>
-      <section class="carte"><h2>Mes données</h2><div class="rangee"><button class="btn doux" data-a="exporter">Télécharger mes données</button><button class="btn doux" data-a="exemple">Charger un exemple fictif</button><button class="btn doux" data-a="effacerExemple">Effacer l’exemple</button></div>
+      <section class="carte"><h2>Mes données</h2><div class="rangee"><button class="btn doux" data-a="exporter">Télécharger mon rapport</button><button class="btn doux" data-a="exemple">Charger un exemple fictif</button><button class="btn doux" data-a="effacerExemple">Effacer l’exemple</button></div>
       <details><summary>Effacer toutes mes données MONEY COACH</summary><p class="petit">Définitif. Vos données Mes heures (heures, paie) ne sont pas touchées.</p><form data-f="effacer" class="rangee"><input name="conf" placeholder="Tapez EFFACER" autocomplete="off" style="flex:1" aria-label="Confirmation"><button class="btn danger">Effacer</button></form></details></section>
       ${S.etat && S.etat.administrateur ? `<section class="carte"><h2>Administration de la bêta</h2><p class="petit">Accès réservé à votre compte (administrateur + double authentification), contrôlé par le serveur.</p><div class="rangee"><button class="btn danger" data-a="eteindre">Éteindre MONEY COACH</button><button class="btn doux" data-a="journal">Journal des accès</button>${S.ia ? `<button class="btn doux" data-a="${S.ia.active ? 'iaCouper' : 'iaAllumer'}">${S.ia.active ? 'Couper l’IA' : 'Allumer l’IA'}</button>` : ''}</div>
         ${S.journal ? '<ul class="lignes">' + S.journal.map((j) => ligne(`${esc(j.action)}${j.objet ? ' · ' + esc(j.objet) : ''}`, `<span class="petit">${esc(new Date(j.at).toLocaleString('fr-FR'))}</span>`)).join('') + '</ul>' : ''}</section>` : ''}`;
@@ -946,10 +946,13 @@
         if (o && v > 0) { await api.modifier('objectifs', o.id, { deja: (o.deja || 0) + v }); await recharger(); }
       }
       else if (a === 'exporter') {
+        // Rapport lisible (décision de Willy du 30/12/2026) : une page claire en français, jamais du code brut.
         const data = await api.exporter();
-        const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-        const l = document.createElement('a'); l.href = url; l.download = 'money-coach-' + auj() + '.json'; document.body.appendChild(l); l.click(); l.remove();
+        const html = window.rapportDonnees(data, { E, esc, nomCat, auj: auj() });
+        const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+        const l = document.createElement('a'); l.href = url; l.download = 'money-coach-rapport-' + auj() + '.html'; document.body.appendChild(l); l.click(); l.remove();
         setTimeout(() => URL.revokeObjectURL(url), 2000);
+        toast('Rapport téléchargé : ouvrez-le dans le navigateur, tout y est écrit clairement.');
       }
       else if (a === 'exemple') { if (confirm('Ajouter des données d’exemple fictives (marquées « exemple ») ? Elles s’effacent d’un clic.')) { await chargerExemple(); await recharger(); toast('Exemple chargé.'); } }
       else if (a === 'effacerExemple') { const r = await api.effacer(null, true); await recharger(); toast(r.lignes_effacees + ' éléments d’exemple effacés.'); }
