@@ -29,7 +29,7 @@
   }
   async function entrer() {
     S.etat = await api.etat();
-    [S.ia, S.abo] = await Promise.all([api.iaEtat(), api.abonnement()].map((p) => p.catch(() => null)));
+    [S.ia, S.abo, S.credits] = await Promise.all([api.iaEtat(), api.abonnement(), api.creditsInfo()].map((p) => p.catch(() => null)));
     if (!S.etat.acces) { S.vue = 'ferme'; return afficher(); }
     S.d = await api.charger();
     S.paie = await chargerPaie();
@@ -443,9 +443,21 @@
       : 'Terminé.' + (a.conserver_jusqu_au ? ' Vos données sont conservées au moins jusqu’au ' + jour(a.conserver_jusqu_au) + '.' : '');
     return `<section class="carte"><h2>Mon abonnement</h2>${essai ? '<p class="petit"><b>Paiement de test :</b> aucun argent réel, aucun accès ouvert.</p>' : ''}${etat ? `<p>${esc(etat)}</p>` : ''}
       ${a.peut_souscrire && !(ouvert && a.statut !== 'annule') ? '<p>19,90 € TTC le premier mois (licence de 10 € + abonnement de 9,90 €), puis 9,90 € TTC par mois. Sans engagement, résiliable à tout moment.</p><div class="rangee"><button class="btn" data-a="souscrire">Voir la page de paiement</button></div>' : ''}
-      ${a.statut !== 'aucun' ? '<div class="rangee"><button class="btn doux" data-a="gererAbo">Gérer mon abonnement ou résilier</button></div>' : ''}</section>`;
+      ${a.statut !== 'aucun' ? '<div class="rangee"><button class="btn doux" data-a="gererAbo">Gérer mon abonnement ou résilier</button></div>' : ''}${vueCredits(a, ouvert)}</section>`;
   }
-  const REFUS_PAIEMENT = { NON_CONFIGURE: 'Le paiement n’est pas encore configuré.', DEJA_ABONNE: 'Vous avez déjà un abonnement en cours.', ACCES_REFUSE: 'Le paiement n’est pas ouvert à ce compte.', AUCUN_ABONNEMENT: 'Aucun abonnement à gérer.', PAIEMENT_REEL_NON_AUTORISE: 'Les paiements réels sont bloqués.', CONNEXION: 'Reconnectez-vous à Mes heures.' };
+  const REFUS_PAIEMENT = { NON_CONFIGURE: 'Le paiement n’est pas encore configuré.', DEJA_ABONNE: 'Vous avez déjà un abonnement en cours.', ACCES_REFUSE: 'Le paiement n’est pas ouvert à ce compte.', AUCUN_ABONNEMENT: 'Aucun abonnement à gérer.', PAIEMENT_REEL_NON_AUTORISE: 'Les paiements réels sont bloqués.', CONNEXION: 'Reconnectez-vous à Mes heures.', ABONNEMENT_REQUIS: 'Les crédits se rechargent avec un abonnement actif.', FORMULE_INCONNUE: 'Formule inconnue.', TARIF_INCORRECT: 'Le tarif est en cours de vérification. Réessayez plus tard.' };
+  // Crédits de questions IA : achetés par lots de 12 mois, consommés après l'inclus de l'abonnement (100/mois).
+  function vueCredits(a, ouvert) {
+    if (!(ouvert && (a.statut === 'actif' || a.statut === 'impaye'))) return '';
+    const c = S.credits || { solde: 0, prochaine_expiration: null };
+    const exp = c.prochaine_expiration ? new Date(c.prochaine_expiration).toLocaleDateString('fr-FR') : null;
+    return `<h3>Crédits de questions IA</h3>
+      <p>Votre abonnement inclut 100 questions par mois. Au-delà, vos crédits prennent le relais : <b>${c.solde || 0} crédit${(c.solde || 0) > 1 ? 's' : ''}</b>${exp && c.solde ? `, à utiliser avant le ${exp}` : ''}.</p>
+      <p class="petit">Chaque lot est valable 12 mois, non remboursable. Sans abonnement actif, les crédits sont gelés mais conservés jusqu'à leur expiration.</p>
+      <div class="rangee"><button class="btn doux" data-a="credits" data-f="essentiel">Essentiel : 50 crédits — 3,90 €</button></div>
+      <div class="rangee"><button class="btn" data-a="credits" data-f="confort">Confort : 150 crédits — 10,50 €</button></div>
+      <div class="rangee"><button class="btn doux" data-a="credits" data-f="premium">Premium : 500 crédits — 33,90 €</button></div>`;
+  }
 
   const OFFICIEL = [
     ['Aides : simulateur officiel de vos droits', 'https://www.mesdroitssociaux.gouv.fr/', 'Le simulateur de l’État estime les aides possibles (prime d’activité, aides au logement…). Seul l’organisme décide : je ne garantis aucun droit.'],
@@ -915,6 +927,10 @@
       else if (a === 'iaOui' || a === 'iaNon') { await memoriser('ia.consentement', { oui: a === 'iaOui', date: auj() }); await recharger(); }
       else if (a === 'souscrire' || a === 'gererAbo') {
         const r = await api.paiement(a === 'souscrire' ? 'souscrire' : 'gerer');
+        if (r.url) location.assign(r.url); else toast(REFUS_PAIEMENT[r.refus] || 'Paiement indisponible pour le moment. Réessayez plus tard.', true);
+      }
+      else if (a === 'credits') {
+        const r = await api.paiement('credits', b.dataset.f);
         if (r.url) location.assign(r.url); else toast(REFUS_PAIEMENT[r.refus] || 'Paiement indisponible pour le moment. Réessayez plus tard.', true);
       }
       else if (a === 'dire') await dire(b.dataset.texte);

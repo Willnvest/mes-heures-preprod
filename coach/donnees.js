@@ -108,8 +108,9 @@
     async iaRegler(v) { return verifier(await sb.rpc('mc_ia_regler', { p_active: !!v })); },
     async iaDemander(corps) { return appeler('coach-ia', corps); },
     async abonnement() { const r = await sb.rpc('mc_mon_abonnement'); return r.error ? null : r.data; },
-    async paiement(action) {
-      const r = await appeler('coach-paiement', { action });
+    async creditsInfo() { const r = await sb.rpc('mc_ia_credits_info'); return r.error ? null : r.data; },
+    async paiement(action, formule) {
+      const r = await appeler('coach-paiement', { action, formule: formule || undefined });
       if (r.refus) return r;
       // La page de paiement est toujours celle de Stripe : toute autre adresse est refusée.
       if (!/^https:\/\/(checkout|billing)\.stripe\.com\//.test(r.url || '')) return { refus: 'ADRESSE' };
