@@ -383,13 +383,14 @@
   const iaPrete = () => !!(S.ia && S.ia.active && accordIA());
   function vueConsentement() {
     if (!S.ia || !S.ia.active) return '';
-    if (accordIA()) return '<p class="petit">Réponses rédigées par une intelligence artificielle : elle peut se tromper. Les montants viennent des calculs de l’application. Pour l’arrêter : « Ce que je sais de vous » → Réponses par IA → Oublier.</p>';
+    if (accordIA()) return '<p class="petit">Réponses rédigées par une intelligence artificielle : elle peut se tromper. Les montants viennent des calculs de l’application. Pour l’arrêter : « Ce que je sais de vous » → Réponses par IA → Oublier. <a href="confidentialite.html" target="_blank" rel="noopener">Confidentialité</a>.</p>';
     if (mem('ia.consentement')) return '<section class="carte"><div class="rangee"><button class="btn doux" data-a="iaOui">Activer les réponses par IA</button></div></section>';
     return `<section class="carte"><h2>Réponses par intelligence artificielle</h2><p>Le coach peut répondre librement à vos questions grâce à l’IA Claude.</p>
       <ul class="hyp"><li><b>Ce qui est envoyé à chaque question :</b> votre question, les derniers messages de la conversation, le calcul de l’application et vos totaux (revenus, charges, dépenses par catégorie, crédits, épargne, heures).</li>
       <li><b>Ce qui n’est pas envoyé :</b> votre nom, votre e-mail, vos relevés et la liste complète de vos opérations. Un calcul peut toutefois citer un libellé que vous avez enregistré (par exemple « Netflix »). Les IBAN, numéros de carte, e-mails et téléphones que vous écririez sont retirés.</li>
       <li>Ces informations sont traitées par Anthropic, société américaine, selon ses règles de conservation. MONEY COACH ne garde ni vos questions ni les réponses.</li>
-      <li>C’est facultatif : sans l’IA, le coach répond avec ses règles et ses calculs.</li></ul>
+      <li>C’est facultatif : sans l’IA, le coach répond avec ses règles et ses calculs.</li>
+      <li><a href="confidentialite.html" target="_blank" rel="noopener">Lire la page de confidentialité complète</a>.</li></ul>
       <div class="rangee"><button class="btn" data-a="iaOui">J’accepte</button><button class="btn doux" data-a="iaNon">Non merci</button></div></section>`;
   }
   // Totaux seulement, en euros : ni libellé d'opération, ni nom de personne, de banque ou d'organisme.
